@@ -1,7 +1,8 @@
 (function () {
   const fairUi = {
     tab: "offline",
-    layout: "week",
+    layout: "list",
+    tabChosen: false,
     rangeMonths: 1,
     weekOffset: 0,
     selectedSchools: new Set(),
@@ -182,6 +183,10 @@
       ]);
       if (sessionVersion !== cloudSessionVersion) return;
       fairUi.fairs = Array.isArray(fairResult.fairs) ? fairResult.fairs : [];
+      if (!fairUi.tabChosen) {
+        fairUi.tab = !fairUi.fairs.some((fair) => fair.mode === "offline") &&
+          fairUi.fairs.some((fair) => fair.mode === "online") ? "online" : "offline";
+      }
       fairUi.sources = Array.isArray(sourceResult.sources) ? sourceResult.sources : [];
       fairUi.loadedKey = key;
       refreshFairFilterOptions();
@@ -644,7 +649,7 @@
       return;
     }
     if (!document.getElementById("fairList")) return;
-    if (!fairUi.loadedKey && !fairUi.loading) {
+    if (!fairUi.loadedKey && !fairUi.loading && !fairUi.error) {
       loadFairs();
       return;
     }
@@ -670,7 +675,11 @@
         visible = fairs.filter((fair) => fair.date >= dates[0] && fair.date <= dates[6]);
       }
       stateElement.hidden = Boolean(visible.length);
-      stateElement.textContent = visible.length ? "" : "当前条件下没有双选会";
+      if (!visible.length && fairs.length && fairUi.layout === "week") {
+        stateElement.innerHTML = '本周暂无活动 <button class="button ghost" type="button" data-fair-layout="list">查看近期活动</button>';
+      } else {
+        stateElement.textContent = visible.length ? "" : "当前条件下没有双选会";
+      }
       list.innerHTML =
         fairUi.layout === "month"
           ? renderMonth(fairs)
@@ -1137,6 +1146,7 @@
     document.addEventListener("click", (event) => {
       const tab = event.target.closest("[data-fair-tab]");
       if (tab) {
+        fairUi.tabChosen = true;
         fairUi.tab = tab.dataset.fairTab;
         fairUi.weekOffset = 0;
         renderFairs();

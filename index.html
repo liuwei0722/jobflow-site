@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="OfferFlow 秋招投递记录、面试提醒与复盘管理工具">
     <title>OfferFlow · 秋招进度管理</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='16' fill='%236c4cf6'/%3E%3Cpath d='M39 20a16 16 0 1 0 0 24M40 32h14m-6-6 6 6-6 6' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://unpkg.com">
-    <link rel="stylesheet" href="./styles.css?v=25">
-    <link rel="stylesheet" href="./fair.css?v=2">
+    <link rel="stylesheet" href="./styles.css?v=27">
+    <link rel="stylesheet" href="./fair.css?v=4">
   </head>
   <body>
     <main class="auth-gate" id="authGate">
@@ -84,14 +85,18 @@
           <button class="icon-button" type="button" id="themeToggle" role="switch" aria-checked="false" aria-label="切换为深色模式" title="切换为深色模式">
             <i data-lucide="moon" id="themeToggleIcon"></i>
           </button>
-          <button class="top-account-button" type="button" id="accountButton" aria-label="账户与云同步">
+          <div class="guest-banner" id="guestBanner" hidden>
+            <span id="guestBannerText">示例数据</span>
+            <button type="button" id="guestLoginButton" aria-label="登录保存">登录<span>保存</span></button>
+          </div>
+          <button class="top-account-button" type="button" id="accountButton" aria-label="账户与云同步" hidden>
             <span class="account-avatar" id="accountAvatar">访</span>
             <span class="account-copy">
               <strong id="accountName">本地访客</strong>
               <small id="accountState">数据保存在此设备</small>
             </span>
           </button>
-          <button class="button primary" type="button" id="globalAddButton">
+          <button class="button primary" type="button" id="globalAddButton" aria-label="新增投递">
             <i data-lucide="plus"></i>
             <span>新增投递</span>
           </button>
@@ -99,10 +104,6 @@
       </header>
 
       <main class="main-area is-dashboard" id="mainArea">
-        <aside class="guest-banner" id="guestBanner" aria-label="演示模式" hidden>
-          <span>演示模式，展示数据为示例，登录后使用完整功能</span>
-          <button class="button ghost" type="button" id="guestLoginButton">去登录</button>
-        </aside>
         <div class="page-context">
           <p class="eyebrow" id="pageEyebrow">2027 秋招</p>
           <h1 id="pageTitle">总览</h1>
@@ -128,7 +129,7 @@
                 <input
                   id="quickCaptureInput"
                   autocomplete="off"
-                  placeholder="粘贴岗位 JD / 面试通知 / 测评邮件内容"
+                  placeholder="粘贴 JD 或通知"
                   aria-label="一句话记录投递进展"
                 >
                 <button class="quick-image-upload-button" type="button" id="quickImageButton" aria-label="上传面试邮件截图" title="上传面试邮件截图">
@@ -141,6 +142,13 @@
                 AI 识别
               </button>
             </form>
+            <div id="guestExamples" class="guest-examples" hidden>
+              <span>试一试</span>
+              <button type="button" data-quick-example="interview">面试邀请</button>
+              <button type="button" data-quick-example="assessment">测评通知</button>
+              <button type="button" data-quick-example="offer">Offer 通知</button>
+              <button type="button" data-review-example>看复盘案例 <i data-lucide="arrow-up-right"></i></button>
+            </div>
             <div class="quick-image-preview" id="quickImagePreview" hidden>
               <img id="quickImageThumbnail" alt="待识别的面试邮件截图">
               <span class="quick-image-copy">
@@ -177,33 +185,39 @@
               <button class="icon-button calendar-week-arrow" type="button" id="calendarPreviousButton" aria-label="上一周" title="上一周">
                 <i data-lucide="chevron-left"></i>
               </button>
+              <div class="calendar-day-picker" id="calendarDayPicker" role="group" aria-label="选择日期"></div>
               <div class="calendar-scroll">
                 <div class="interview-calendar" id="interviewCalendar"></div>
               </div>
               <button class="icon-button calendar-week-arrow" type="button" id="calendarNextButton" aria-label="下一周" title="下一周">
                 <i data-lucide="chevron-right"></i>
               </button>
+              <div class="calendar-day-toolbar">
+                <strong id="calendarDayLabel" aria-live="polite"></strong>
+                <button type="button" id="calendarTimelineButton" class="text-button" aria-controls="interviewCalendar" aria-pressed="false">时间轴</button>
+              </div>
             </div>
           </section>
 
-          <section class="panel action-panel" aria-labelledby="actionReminderTitle">
+          <section class="panel action-panel" id="actionPanel" aria-labelledby="actionReminderTitle" tabindex="-1">
             <div class="panel-heading">
               <div>
                 <div class="heading-line">
                   <h2 id="actionReminderTitle">行动提醒</h2>
                   <span class="count-badge" id="actionReminderCount">0 项提醒</span>
                 </div>
-                <p>面试、测评从前三天开始提醒，面试结束后自动生成复盘待办</p>
               </div>
               <select id="reminderSort" aria-label="提醒排序">
-                <option value="created-desc">生成时间倒序</option>
                 <option value="due-asc">截止时间升序</option>
+                <option value="created-desc">生成时间倒序</option>
               </select>
             </div>
             <div class="segmented-control" id="reminderFilters" aria-label="提醒类型">
-              <button class="is-active" type="button" data-reminder-filter="assessment">测评</button>
+              <button class="is-active" type="button" data-reminder-filter="all">全部</button>
+              <button type="button" data-reminder-filter="schedule">未开始</button>
+              <button type="button" data-reminder-filter="assessment">测评</button>
               <button type="button" data-reminder-filter="interview">面试</button>
-              <button type="button" data-reminder-filter="review">复盘待办</button>
+              <button type="button" data-reminder-filter="review">复盘</button>
             </div>
             <div class="action-reminder-list" id="actionReminderList"></div>
           </section>
@@ -212,15 +226,29 @@
         <section class="view" id="view-funnel">
           <div class="funnel-summary" id="funnelSummary"></div>
 
-          <section class="panel funnel-analysis-panel" aria-labelledby="pipelineFunnelTitle">
-            <div class="panel-heading">
-              <div>
-                <h2 id="pipelineFunnelTitle">当前流程分布</h2>
-                <p>当前停留 / 累计进入，最右侧为对比上一阶段的转化率</p>
+          <div class="funnel-workspace">
+            <section class="panel funnel-analysis-panel" aria-labelledby="pipelineFunnelTitle">
+              <div class="panel-heading">
+                <div>
+                  <h2 id="pipelineFunnelTitle">阶段转化</h2>
+                  <p>累计按最高进展补齐前序阶段，转化率与上一阶段相比。点选行查看当前岗位。</p>
+                </div>
               </div>
-            </div>
-            <div class="pipeline-funnel" id="pipelineFunnel"></div>
-          </section>
+              <div class="pipeline-columns" aria-hidden="true">
+                <span>阶段</span><span>累计占比</span><span>当前 / 累计</span><span>转化率</span>
+              </div>
+              <div class="pipeline-funnel" id="pipelineFunnel"></div>
+            </section>
+            <section class="panel funnel-insights" aria-labelledby="funnelInsightTitle">
+              <div class="panel-heading">
+                <div>
+                  <h2 id="funnelInsightTitle">求职洞察</h2>
+                  <p>每个岗位只计一次，面试率按有面试记录的岗位占有效投递的比例计算。</p>
+                </div>
+              </div>
+              <div id="funnelInsights"></div>
+            </section>
+          </div>
 
           <section class="panel industry-panel" aria-labelledby="industryDistributionTitle">
             <div class="panel-heading">
@@ -279,7 +307,12 @@
               <button type="button" data-review-filter="completed">已复盘</button>
               <button type="button" data-review-filter="upcoming">待面试</button>
             </div>
-            <span class="review-toolbar-note" id="reviewResultCount">0 场面试</span>
+            <div class="review-toolbar-actions">
+              <span class="review-toolbar-note" id="reviewResultCount">0 场面试</span>
+              <button type="button" class="button ghost" id="reviewExampleButton" data-review-example hidden>
+                <i data-lucide="sparkles"></i>查看 AI 复盘案例
+              </button>
+            </div>
           </div>
 
           <div class="interview-review-list" id="interviewReviewList"></div>
@@ -346,11 +379,11 @@
 
           <div class="fair-view-controls">
             <div class="segmented-control" aria-label="展示方式">
-              <button class="is-active" type="button" data-fair-layout="week">周列表</button>
+              <button class="is-active" type="button" data-fair-layout="list">连续列表</button>
+              <button type="button" data-fair-layout="week">周列表</button>
               <button type="button" data-fair-layout="month">月历</button>
-              <button type="button" data-fair-layout="list">连续列表</button>
             </div>
-            <div class="fair-week-nav" id="fairWeekNav">
+            <div class="fair-week-nav" id="fairWeekNav" hidden>
               <button class="icon-button" type="button" data-fair-week="-1" aria-label="上一周" title="上一周"><i data-lucide="chevron-left"></i></button>
               <button class="button ghost" type="button" data-fair-week="0">本周</button>
               <button class="icon-button" type="button" data-fair-week="1" aria-label="下一周" title="下一周"><i data-lucide="chevron-right"></i></button>
@@ -395,7 +428,7 @@
               <strong id="companyResultCount">0 家公司</strong>
               <span>校招入口与开放状态以企业官网最终信息为准</span>
             </div>
-            <span class="last-checked">示例库 · MVP</span>
+            <span class="last-checked">示例公司库</span>
           </div>
 
           <div class="company-grid" id="companyGrid"></div>
@@ -644,6 +677,27 @@
       </form>
     </dialog>
 
+    <dialog class="modal example-dialog" id="exampleDialog" aria-labelledby="exampleTitle">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">示例通知 · 本地识别</p>
+          <h2 id="exampleTitle">识别结果</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog="exampleDialog" aria-label="关闭">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <blockquote id="exampleSource"></blockquote>
+        <div id="exampleResult"></div>
+        <p class="example-note">本次仅预览，未写入日历或发送通知。登录后可使用云端 AI 识别。</p>
+      </div>
+      <div class="modal-footer">
+        <button class="button ghost" type="button" data-close-dialog="exampleDialog">关闭</button>
+        <button class="button primary" type="button" data-review-example>查看复盘案例 <i data-lucide="arrow-right"></i></button>
+      </div>
+    </dialog>
+
     <dialog class="modal" id="capturePreviewDialog">
       <form method="dialog" id="capturePreviewForm">
         <div class="modal-header">
@@ -811,6 +865,14 @@
           <input id="reviewProgressId" type="hidden">
 
           <div class="review-context" id="reviewContext"></div>
+          <section id="reviewExampleIntro" hidden>
+            <p class="eyebrow">模拟面试 · 个人复盘</p>
+            <p id="reviewExampleSummary"></p>
+            <details id="reviewExampleSource">
+              <summary>查看模拟转写原文</summary>
+              <p id="reviewExampleTranscript"></p>
+            </details>
+          </section>
 
           <section class="review-source-section">
             <div class="review-source-heading">
@@ -884,6 +946,7 @@
           </section>
         </div>
         <div class="modal-footer">
+          <button class="button ghost" id="editExampleButton" type="button" hidden>编辑草稿</button>
           <button class="button ghost" type="button" data-close-dialog="interviewReviewDialog">取消</button>
           <button class="button primary" type="submit" id="saveInterviewReviewButton">
             <i data-lucide="check"></i>
@@ -897,8 +960,7 @@
       <form method="dialog" id="accountForm">
         <div class="modal-header">
           <div>
-            <p class="eyebrow">账户</p>
-            <h2>邮箱登录与云同步</h2>
+            <h2 id="accountDialogTitle">邮箱登录</h2>
           </div>
           <button class="icon-button" type="button" data-close-dialog="accountDialog" aria-label="关闭" title="关闭">
             <i data-lucide="x"></i>
@@ -996,12 +1058,12 @@
       </div>
     </div>
 
-    <div class="image-lightbox" id="imageLightbox" hidden>
+    <dialog class="image-lightbox" id="imageLightbox" aria-label="JD 截图预览">
       <button class="icon-button" type="button" id="closeLightboxButton" aria-label="关闭大图" title="关闭">
         <i data-lucide="x"></i>
       </button>
       <img id="lightboxImage" alt="JD 截图大图">
-    </div>
+    </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -1010,7 +1072,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4/dist/tus.min.js"></script>
     <script src="./supabase-config.js"></script>
-    <script src="./app.js?v=32"></script>
-    <script src="./fair.js?v=7"></script>
+    <script src="./app.js?v=34"></script>
+    <script src="./fair.js?v=8"></script>
   </body>
 </html>

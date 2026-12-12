@@ -74,6 +74,15 @@
   gap: 8px;
 }
 
+.fair-range-control {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+
+.fair-school-chips:empty {
+  display: none;
+}
+
 .fair-toolbar-controls select,
 .fair-school-picker input {
   min-height: 38px;
@@ -193,7 +202,7 @@
 
 .fair-date-group {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
 }
 
@@ -207,7 +216,8 @@
 }
 
 .fair-date-label strong {
-  font-size: 18px;
+  white-space: nowrap;
+  font-size: 16px;
 }
 
 .fair-date-label span {
@@ -692,12 +702,13 @@
   }
 
   .fair-intro {
-    flex-direction: column;
-    align-items: flex-start;
+    margin: 0 0 6px;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .fair-intro p {
-    max-width: 100%;
+    display: none;
   }
 
   .fair-intro .button {
@@ -713,17 +724,25 @@
     flex: 0 0 auto;
   }
 
-  .fair-toolbar-controls > select,
-  .fair-school-picker {
-    width: calc(50% - 4px);
+  .fair-toolbar {
+    padding: 9px 0;
+    gap: 8px;
+  }
+
+  .fair-toolbar-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .fair-school-picker input,
   .fair-toolbar-controls > select {
     width: 100%;
+    min-width: 0;
+    font-size: 12px;
   }
 
   .fair-range-control {
+    grid-column: 1 / -1;
     width: 100%;
   }
 
@@ -733,10 +752,12 @@
 
   .fair-view-controls {
     flex-wrap: wrap;
+    gap: 6px;
   }
 
   .fair-view-controls > .segmented-control {
-    width: 100%;
+    width: min(76%, 330px);
+    margin-bottom: 0;
   }
 
   .fair-view-controls > .segmented-control button {
@@ -745,15 +766,15 @@
   }
 
   .fair-view-controls > span {
-    width: 100%;
+    font-size: 11px;
   }
 
   .fair-date-group {
-    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-columns: 66px minmax(0, 1fr);
   }
 
   .fair-date-label strong {
-    font-size: 15px;
+    font-size: 13px;
   }
 
   .fair-row {
@@ -829,10 +850,6 @@
 }
 
 @media (max-width: 390px) {
-  .mobile-nav button {
-    font-size: 8px;
-  }
-
   .mobile-nav svg {
     width: 17px;
     height: 17px;

@@ -287,7 +287,7 @@ const VIEW_META = {
 };
 
 let currentView = "dashboard";
-let reminderFilter = "assessment";
+let reminderFilter = "all";
 let interviewReviewFilter = "all";
 let companyCategory = "全部";
 let specialFilter = "";
@@ -307,6 +307,7 @@ let activeInterviewTranscription = null;
 const expandedReviewQuestionIds = new Set();
 let assetDbPromise = null;
 let calendarWeekOffset = 0;
+let calendarSelectedDate = "";
 let notificationTimer = null;
 let notificationWorkerPromise = null;
 let notificationCheckInFlight = false;
@@ -719,13 +720,150 @@ function loadState(storageKey = STORAGE_KEY, fallback = null) {
   return initial;
 }
 
-// Guest examples stay in memory and never become a local migration source.
-const mockData = buildDemoState();
-mockData.applications[0].progress.push(createProgress(
-  "second", today(), "示例：准备业务分析案例", new Date().toISOString(), "demo",
-  { scheduledAt: `${dateOffset(1)}T14:00`, endedAt: `${dateOffset(1)}T15:00` },
-));
-syncApplicationFromProgress(mockData.applications[0]);
+// Keep the visitor walkthrough separate from local migration and account data.
+const GUEST_NOTICES = {
+  interview: "腾讯产品运营二面邀请，面试时间为明天 15:00 至 16:00，请提前 5 分钟进入线上会议室。",
+  assessment: "美团商业分析在线测评，请在后天 16:00 前完成，预计用时 45 分钟。",
+  offer: "小红书商业化运营录用通知，恭喜你获得校招 Offer，请查收正式邮件并确认入职意向。",
+};
+
+function guestReviewCase() {
+  // Each question and the corresponding utterance come from the same fictional conversation.
+  const turns = [
+    ["00:12", "personal", "请做一个简短的自我介绍。", "先简单说说你自己吧，重点聊聊跟运营相关的经历。", "我做过校园活动运营和内容社区实习，主要负责新用户激活。"],
+    ["01:40", "personal", "为什么选择产品运营？", "产品和运营之间，你为什么更想做运营？", "我喜欢从用户反馈里找到问题，再用小规模实验验证解决办法。"],
+    ["03:10", "internship", "如何定义新用户激活？", "你简历里写的激活，具体指用户做了什么？", "注册后 24 小时内关注至少一个话题，并完成首次互动。"],
+    ["05:30", "internship", "如何定位激活流程的流失点？", "哪一步流失最多？你怎么发现的？", "我拆了注册、选兴趣、进话题和互动四步，发现选完兴趣后很多人没进入话题页。"],
+    ["08:06", "internship", "你独立负责了哪些改动？", "这几个动作里，哪些是你自己主导的？", "我访谈了 12 位新用户，设计了首屏话题推荐和首条互动引导，并跟进数据。"],
+    ["11:15", "internship", "如何判断激活率提升来自实验？", "从 28% 到 34%，怎么排除渠道变化的影响？", "我们按渠道分层随机分组，同期对照组为 28%，实验组为 34%。"],
+    ["14:20", "internship", "实验有哪些局限？", "如果让你重做一次，最想补哪块？", "实验只跑了一周，还需要验证互动质量和次周留存。"],
+    ["17:08", "business", "日活下降时如何排查？", "假设昨天社区日活掉了 10%，你先看什么？", "先确认埋点和节假日因素，再按渠道、版本、新老用户拆分。"],
+    ["20:16", "business", "如何衡量社区内容质量？", "如果只让你选两个指标来评估内容，你怎么选？", "看有效互动率和负反馈率，分别衡量参与和体验。"],
+    ["24:30", "business", "如何权衡增长与用户体验？", "多推送能带来回访，但有用户投诉，怎么办？", "按兴趣和活跃度分层，设置频控，把退订率作为实验的限制指标。"],
+    ["28:02", "reverse", "新人前三个月的目标是什么？", "想请教一下，团队对新人前三个月有什么期待？", "先熟悉用户和指标，再独立负责一次小型运营实验。"],
+    ["30:45", "reverse", "运营如何参与产品迭代？", "运营的用户反馈通常怎么进入产品排期？", "每周一起评审高频反馈，结合影响范围和验证成本决定优先级。"],
+  ];
+  return {
+    status: "completed",
+    analysisSource: "ai",
+    summary: "激活率从 28% 提升到 34%，回答时说明了分组方法，但漏掉了样本量。二面前补齐实验周期、各组人数和次周留存，准备解释为什么选择首次互动作为激活指标。",
+    transcript: turns.map(([time, category, , original, answer]) => {
+      const reverse = category === "reverse";
+      return `[${time}] ${reverse ? "候选人" : "面试官"}：${original}\n${reverse ? "面试官" : "候选人"}：${answer}`;
+    }).join("\n\n"),
+    questions: turns.map(([, category, question, originalText]) => ({ category, question, originalText })),
+  };
+}
+
+function buildGuestExamples() {
+  const workspace = buildEmptyState();
+  const add = ([company, department, role, city, industry], channel, progress) => {
+    const info = COMPANIES.find((item) => item.name === company);
+    const job = makeDemoApplication({
+      company, department, role, city, channel, progress,
+      industry: industry || info?.category || "其他", link: info?.url || "",
+    });
+    workspace.applications.push(job);
+    return job;
+  };
+  const applied = (day) => ["applied", day, "已提交简历"];
+  const reviewed = (stage, day, review) => [stage, day, "面试已完成", 0, { review }];
+  const sample = guestReviewCase();
+  const featured = add(["腾讯", "PCG", "产品运营", "深圳"], "内推", [
+    applied(-14), ["assessment", -10, "完成在线测评"],
+    ["first", -2, "社区增长与用户激活案例", 0, { review: sample.summary, interviewReview: sample }],
+  ]);
+  featured.jdCount = 1;
+  add(["小红书", "商业化事业部", "商业化运营", "上海"], "官网", [
+    applied(-26), ["assessment", -20, "通过测评"],
+    reviewed("first", -15, "准备按行业拆解广告投放效果。"),
+    reviewed("second", -9, "补充达人合作的投放归因口径。"),
+    ["final", -1, "终面结束，待整理商业化案例"],
+  ]);
+
+  // Keep a populated week even on Sunday. Tomorrow's interview also anchors the invite preview.
+  const weekday = (new Date().getDay() + 6) % 7;
+  const pairDay = Math.min(weekday + 1, 4);
+  const slots = [
+    [pairDay - weekday, "13:00", "14:00"],
+    [pairDay - weekday, "14:15", "15:00"],
+    ...[0, 1, 2, 3, 4].filter((day) => day !== pairDay)
+      .map((day) => [day - weekday, day % 2 ? "11:00" : "09:30", day % 2 ? "12:00" : "10:30"]),
+  ];
+  if (weekday >= 4) slots[5] = [1, "14:15", "15:00"];
+  const interviews = [
+    ["字节跳动", "商业化部门", "策略运营", "北京", "复盘广告转化率的分层归因，补充流量结构变化的影响。"],
+    ["快手", "主站增长", "用户运营", "北京", "下次先说明新用户口径，再对比不同渠道的留存。"],
+    ["阿里巴巴", "淘天集团", "行业运营", "杭州", "按商家生命周期拆解大促前的备货策略。"],
+    ["小米", "互联网业务", "产品经理", "北京", "准备一份有优先级和放弃理由的需求清单。"],
+    ["滴滴", "出行业务", "策略分析", "北京", "补充高峰时段供需失衡的判断指标和调整方案。"],
+    ["月之暗面", "用户增长组", "增长运营", "北京", "比较首轮对话与连续使用两种激活指标。"],
+  ];
+  interviews.forEach((job, index) => {
+    const [day, start, end] = slots[index];
+    const date = dateOffset(day);
+    const scheduledAt = `${date}T${start}`;
+    const endedAt = `${date}T${end}`;
+    const review = new Date(endedAt) <= new Date() ? job[4] : "";
+    const rounds = [applied(-19 + index), ["assessment", -13 + index, "通过在线测评"]];
+    if (index === 0) rounds.push(["first", -9, "完成一面，待复盘策略归因题"]);
+    rounds.push([index === 0 ? "second" : "first", Math.min(0, day - 1), "线上视频面试", 0,
+      { scheduledAt, endedAt, review }]);
+    add(job.slice(0, 4), index % 2 ? "官网" : "内推", rounds);
+  });
+  [
+    ["百度", "文心产品部", "AI 产品运营", "北京"],
+    ["京东", "京东零售", "平台运营", "北京"],
+  ].forEach((job, index) => add(job, "官网", [
+    applied(-32), ["assessment", -26, "完成在线测评"],
+    reviewed("first", -21, "复盘项目自己的贡献，补充结果指标。"),
+    reviewed("second", -14, "用对照实验解释业务变化。"),
+    reviewed("final", -7, "确认团队方向与岗位职责。"),
+    ["offer", index ? -3 : -1, "收到录用通知，核对签约材料"],
+  ]));
+  const nextDeadline = new Date().getHours() < 17 ? `${today()}T17:00` : `${dateOffset(1)}T10:00`;
+  [
+    ["网易", "云音乐", "内容运营", "杭州", "内容社区"],
+    ["哔哩哔哩", "社区", "社区运营", "上海", "内容社区"],
+    ["携程", "酒店业务", "商业分析", "上海", "本地生活"],
+    ["拼多多", "多多买菜", "品类运营", "上海"],
+    ["理想汽车", "用户体验", "产品策划", "北京"],
+    ["得物", "交易平台", "数据分析", "上海", "电商 / 零售"],
+  ].forEach((job, i) => add(job, "官网", [
+    applied(-7 - i), ["assessment", -1, "收到线上测评邀请", 0, {
+      scheduledAt: i ? `${dateOffset(i + 5)}T16:00` : nextDeadline,
+    }],
+  ]));
+  [
+    ["美团", "到店事业群", "商业分析", "北京"],
+    ["蚂蚁集团", "支付业务", "策略运营", "杭州"],
+    ["SHEIN", "品牌增长", "海外运营", "广州"],
+    ["同程旅行", "交通业务", "用户增长", "苏州", "本地生活"],
+    ["华为", "终端业务", "零售运营", "深圳", "智能硬件"],
+    ["飞书", "商业化", "客户成功", "北京", "互联网平台"],
+    ["顺丰", "供应链", "经营分析", "深圳", "其他"],
+    ["知乎", "创作者中心", "内容运营", "北京", "内容社区"],
+    ["高德地图", "出行服务", "城市运营", "北京", "本地生活"],
+  ].forEach((job, i) => add(job, i % 2 ? "Boss" : "官网", [applied(-i - 1)]));
+  [
+    ["爱奇艺", "会员业务", "会员运营", "北京", "内容社区"],
+    ["唯品会", "时尚业务", "采销运营", "广州", "电商 / 零售"],
+    ["贝壳", "数据平台", "数据分析", "北京", "本地生活"],
+    ["蔚来", "社区", "社群运营", "上海", "智能硬件"],
+    ["搜狐", "新闻", "内容策划", "北京", "内容社区"],
+  ].forEach((job, i) => add(job, "官网", [applied(-28 - i), ["rejected", -12 - i, "收到流程结束通知"]]));
+  [
+    ["大疆", "消费影像", "产品运营", "深圳", "智能硬件"],
+    ["招商银行", "零售金融", "管培生", "深圳", "金融 / 咨询"],
+    ["猿辅导", "学习产品", "产品经理", "北京", "互联网平台"],
+    ["MiniMax", "智能助手", "用户研究", "上海", "AI / 大模型"],
+    ["路特斯", "数字化", "海外运营", "上海", "智能硬件"],
+    ["去哪儿", "机票业务", "策略运营", "北京", "本地生活"],
+  ].forEach((job, i) => add(job, "官网", [["wish", -i - 3, "准备针对性简历"]]));
+  return workspace;
+}
+
+const mockData = buildGuestExamples();
 let state = buildGuestState();
 
 function buildGuestState() {
@@ -986,7 +1124,11 @@ function closeWorkspaceDialogs() {
   document.querySelectorAll("dialog[open]").forEach((dialog) => {
     if (dialog.id !== "accountDialog") dialog.close();
   });
-  document.getElementById("imageLightbox").hidden = true;
+  reminderFilter = "all";
+  interviewReviewFilter = "all";
+  specialFilter = "";
+  calendarSelectedDate = "";
+  calendarWeekOffset = 0;
   pendingJdImages = [];
   capturePendingJdImages = [];
   captureDraft = null;
@@ -1042,12 +1184,21 @@ function resetGuestPermissionPrompt(dialog) {
   });
 }
 
+function renderGuestTools() {
+  document.getElementById("guestBanner").hidden = !isGuest;
+  document.getElementById("accountButton").hidden = isGuest;
+  document.getElementById("guestExamples").hidden = !isGuest;
+  document.getElementById("reviewExampleButton").hidden = !isGuest;
+  document.getElementById("guestBannerText").textContent =
+    currentView === "fairs" ? "公开活动" : "示例数据";
+}
+
 function renderAuthGate() {
   const authorized = canBrowseWorkspace();
   document.querySelector(".app-shell").hidden = !authorized;
   document.querySelector(".mobile-nav").hidden = !authorized;
   document.getElementById("authGate").hidden = authorized;
-  document.getElementById("guestBanner").hidden = !isGuest;
+  renderGuestTools();
   if (!authorized) document.getElementById("fairCompareBar").hidden = true;
   document.getElementById("authGateMessage").textContent =
     !cloudAuthReady || cloudStatus === "loading"
@@ -1655,30 +1806,17 @@ function getActionReminders() {
       });
 
     progressItems
-      .filter((progress) => INTERVIEW_STAGES.has(progress.stage) && !progress.review)
+      .filter((progress) => INTERVIEW_STAGES.has(progress.stage))
       .forEach((progress) => {
-        let inferredEnd = progress.endedAt;
-        if (!inferredEnd) {
-          const scheduledAt =
-            progress.scheduledAt ||
-            (progress.id === latest?.id ? reminderTarget(application, progress) : "");
-          if (scheduledAt) {
-            const inferredDate = new Date(scheduledAt);
-            inferredDate.setHours(inferredDate.getHours() + 2);
-            inferredEnd = inferredDate.toISOString();
-          } else if (progress.eventDate < today()) {
-            inferredEnd = `${progress.eventDate}T18:00`;
-          }
-        }
-        const endedAt = new Date(inferredEnd).getTime();
-        if (!inferredEnd || !Number.isFinite(endedAt) || endedAt > Date.now()) return;
+        const end = interviewEndTime(progress, progress === latest ? application : null);
+        if (getInterviewReviewStatus(progress, end) !== "pending") return;
         reminders.push({
           id: `review-${progress.id}`,
           type: "review",
           title: `${getStatus(progress.stage).label}复盘`,
           application,
           progress,
-          dueAt: inferredEnd,
+          dueAt: toDateTimeInput(end),
           createdAt: progress.endedAt || progress.recordedAt,
         });
       });
@@ -1912,12 +2050,17 @@ function renderAccount() {
   const otpPending = cloudOtpPending && !email;
   const busy = ["sending", "loading", "syncing", "verifying"].includes(cloudStatus);
 
+  document.getElementById("accountDialogTitle").textContent = email
+    ? "账户与云同步"
+    : otpPending ? "输入邮箱验证码" : "邮箱登录";
+  summaryTitle.hidden = !email && configured;
+  syncStatus.hidden = !email && ["signed-out", "code-sent", "local"].includes(cloudStatus);
   document.getElementById("accountName").textContent = name;
   document.getElementById("accountState").textContent = email
     ? cloudStatus === "error"
       ? "云同步异常"
       : statusLabels[cloudStatus] || "云端账户"
-    : "示例数据 · 去登录";
+    : "未登录";
   document.getElementById("accountAvatar").textContent = avatar;
 
   emailField.hidden = Boolean(email);
@@ -1951,12 +2094,12 @@ function renderAccount() {
         : "本地修改会自动同步至当前账户。");
   } else if (configured) {
     summaryIcon.setAttribute("data-lucide", "cloud");
-    summaryTitle.textContent = otpPending ? "输入邮箱验证码" : "使用邮箱登录";
+    summaryTitle.textContent = "";
     summaryDescription.textContent =
       cloudStatusMessage ||
       (otpPending
         ? `验证码已发送至 ${cloudOtpEmail}`
-        : "我们会发送 6 位验证码，在当前页面验证后即可登录。");
+        : "用 6 位验证码登录，跨设备同步投递和复盘。示例数据不会带入账户。");
   } else {
     summaryIcon.setAttribute("data-lucide", "cloud-off");
     summaryTitle.textContent = "云同步尚未配置";
@@ -1982,6 +2125,7 @@ function switchView(view, options = {}) {
   cloudReturnRoute = "";
   closeDialog("accountDialog");
   currentView = view;
+  renderGuestTools();
   if (window.location.hash !== `#${view}`) {
     window.history.replaceState(null, "", `#${view}`);
   }
@@ -1999,10 +2143,13 @@ function switchView(view, options = {}) {
   document.getElementById("pageTitle").textContent = VIEW_META[view].title;
 
   if (view === "applications") {
-    if (options.filter) {
-      specialFilter = options.filter;
+    if (Object.hasOwn(options, "filter")) {
+      document.getElementById("applicationSearch").value = "";
+      document.getElementById("industryFilter").value = "";
+      specialFilter = options.filter === "overdue" || options.filter?.startsWith("insight-")
+        ? options.filter : "";
       document.getElementById("statusFilter").value =
-        STATUS_MAP[options.filter] ? options.filter : "";
+        STATUS_MAP[options.filter] || options.filter === "interview" ? options.filter : "";
     }
     renderApplications();
   } else if (view === "companies") {
@@ -2010,10 +2157,12 @@ function switchView(view, options = {}) {
   } else if (view === "funnel") {
     renderFunnel();
   } else if (view === "reviews") {
+    interviewReviewFilter = options.filter || "all";
     renderInterviewReviews();
   } else if (view === "fairs") {
     window.renderFairs?.();
   } else {
+    reminderFilter = "all";
     renderDashboard();
   }
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2032,13 +2181,14 @@ function renderNavigation() {
   });
 }
 
-function interviewEndTime(progress) {
+function interviewEndTime(progress, latestApplication) {
   if (progress.endedAt) {
     const endedAt = new Date(progress.endedAt);
     if (!Number.isNaN(endedAt.getTime())) return endedAt;
   }
-  if (progress.scheduledAt) {
-    const scheduledAt = new Date(progress.scheduledAt);
+  const target = latestApplication ? reminderTarget(latestApplication, progress) : progress.scheduledAt;
+  if (target) {
+    const scheduledAt = new Date(target);
     if (!Number.isNaN(scheduledAt.getTime())) {
       return new Date(scheduledAt.getTime() + 2 * 3600000);
     }
@@ -2050,7 +2200,7 @@ function interviewEndTime(progress) {
   return null;
 }
 
-function getInterviewReviewStatus(progress) {
+function getInterviewReviewStatus(progress, endTime) {
   if (
     progress.interviewReview?.status === "completed" ||
     progress.interviewReview?.questions?.length ||
@@ -2058,22 +2208,23 @@ function getInterviewReviewStatus(progress) {
   ) {
     return "completed";
   }
-  const endTime = interviewEndTime(progress);
   return endTime && endTime.getTime() <= Date.now() ? "pending" : "upcoming";
 }
 
 function getInterviewReviewItems() {
   const priority = { pending: 0, completed: 1, upcoming: 2 };
   return state.applications
-    .flatMap((application) =>
-      getProgress(application)
+    .flatMap((application) => {
+      const items = getProgress(application);
+      return items
         .filter((progress) => INTERVIEW_STAGES.has(progress.stage))
         .map((progress) => ({
           application,
           progress,
-          reviewStatus: getInterviewReviewStatus(progress),
-        })),
-    )
+          reviewStatus: getInterviewReviewStatus(progress,
+            interviewEndTime(progress, progress === items.at(-1) ? application : null)),
+        }));
+    })
     .sort((a, b) => {
       const statusDifference =
         priority[a.reviewStatus] - priority[b.reviewStatus];
@@ -2093,6 +2244,11 @@ function interviewReviewStatusMeta(status) {
 }
 
 function renderInterviewReviews() {
+  document.querySelectorAll("[data-review-filter]").forEach((button) => {
+    const active = button.dataset.reviewFilter === interviewReviewFilter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
   const allItems = getInterviewReviewItems();
   const visibleItems = allItems.filter(
     (item) =>
@@ -2282,11 +2438,37 @@ function formatCalendarEventTime(event) {
   return `${formatClock(event.start)}-${formatClock(event.end)}`;
 }
 
+function renderCalendarDayPicker(days, eventsByDate, weekdayFormatter, dayFormatter) {
+  const current = today();
+  if (!eventsByDate.has(calendarSelectedDate)) {
+    const busyDays = [...eventsByDate.keys()].filter((key) => eventsByDate.get(key).length);
+    calendarSelectedDate = busyDays.find((key) => key >= current) || busyDays.at(-1) ||
+      (eventsByDate.has(current) ? current : toLocalDateValue(days[0]));
+  }
+  document.getElementById("calendarDayPicker").innerHTML = days.map((day) => {
+    const key = toLocalDateValue(day);
+    const events = eventsByDate.get(key);
+    const conflict = events.some((event) => event.conflict);
+    const label = `${dayFormatter.format(day)} ${weekdayFormatter.format(day)} · ${events.length} 项安排`;
+    if (key === calendarSelectedDate) {
+      document.getElementById("calendarDayLabel").textContent = label;
+    }
+    return `
+      <button type="button" data-calendar-day="${key}"
+        class="${events.length ? "has-events" : ""} ${conflict ? "has-conflict" : ""}"
+        aria-label="${label}${conflict ? "，有时间冲突" : ""}"
+        aria-pressed="${key === calendarSelectedDate}" ${key === current ? 'aria-current="date"' : ""}>
+        <span>${key === current ? "今天" : weekdayFormatter.format(day)}</span>
+        <strong>${day.getDate()}</strong>
+      </button>
+    `;
+  }).join("");
+}
+
 function renderInterviewCalendar() {
   const calendarStartMinutes = 9 * 60;
   const calendarEndMinutes = 18 * 60;
   const calendarDurationMinutes = calendarEndMinutes - calendarStartMinutes;
-  const calendarGridHeight = 172;
   const weekStart = startOfCalendarWeek(calendarWeekOffset);
   const weekEnd = addCalendarDays(weekStart, 7);
   const days = Array.from({ length: 7 }, (_, index) => addCalendarDays(weekStart, index));
@@ -2298,8 +2480,25 @@ function renderInterviewCalendar() {
     const dateKey = toLocalDateValue(event.start);
     if (eventsByDate.has(dateKey)) eventsByDate.get(dateKey).push(event);
   });
+  const slotHeight = 68;
+  const calendarGridHeight = Math.max(234, ...Array.from(eventsByDate.values(), (items) => items.length * slotHeight));
+  const timelineHeight = Math.max(432, calendarGridHeight);
+  function positionEvents(sorted, height, property) {
+    let nextTop = 0;
+    sorted.forEach((event, index) => {
+      const minutes = event.start.getHours() * 60 + event.start.getMinutes();
+      const preferredTop = (minutes - calendarStartMinutes) / calendarDurationMinutes * height;
+      // Reserve a readable slot for every following event, including collisions.
+      const lastTop = height - (sorted.length - index) * slotHeight;
+      event[property] = Math.max(nextTop, Math.min(lastTop, Math.round(preferredTop)));
+      nextTop = event[property] + slotHeight;
+    });
+  }
   eventsByDate.forEach((items, key) => {
-    eventsByDate.set(key, markCalendarAttention(items));
+    const sorted = markCalendarAttention(items);
+    positionEvents(sorted, calendarGridHeight, "displayTop");
+    positionEvents(sorted, timelineHeight, "timelineTop");
+    eventsByDate.set(key, sorted);
   });
 
   const conflictCount = events.filter((event) => event.conflict).length;
@@ -2313,30 +2512,9 @@ function renderInterviewCalendar() {
 
   const weekdayFormatter = new Intl.DateTimeFormat("zh-CN", { weekday: "short" });
   const dayFormatter = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
-  const timeMarkers = [9, 12, 15, 18];
-  const eventStyle = (event) => {
-    const startMinutes = event.start.getHours() * 60 + event.start.getMinutes();
-    const endMinutes = event.end.getHours() * 60 + event.end.getMinutes();
-    const clippedStart = Math.max(
-      calendarStartMinutes,
-      Math.min(calendarEndMinutes, startMinutes),
-    );
-    const clippedEnd = Math.max(
-      clippedStart + 30,
-      Math.min(calendarEndMinutes, endMinutes),
-    );
-    const rawTop =
-      ((clippedStart - calendarStartMinutes) / calendarDurationMinutes) * 100;
-    const top = Math.max(0, Math.min(72, rawTop));
-    const naturalHeight =
-      ((clippedEnd - clippedStart) / calendarDurationMinutes) * calendarGridHeight;
-    const availableHeight = Math.max(
-      38,
-      calendarGridHeight - (top / 100) * calendarGridHeight - 4,
-    );
-    const height = Math.min(Math.max(48, naturalHeight), availableHeight);
-    return `--event-top:${top.toFixed(2)}%;--event-height:${Math.round(height)}px`;
-  };
+  renderCalendarDayPicker(days, eventsByDate, weekdayFormatter, dayFormatter);
+  const timeMarkers = Array.from({ length: 10 }, (_, index) => index + 9);
+  const eventStyle = (event) => `--event-top:${event.displayTop}px;--timeline-top:${event.timelineTop}px;--event-height:${slotHeight - 4}px`;
   const renderCalendarEvent = (event) => {
     if (event.kind === "fair") {
       const time = `${formatClock(event.start)}-${formatClock(event.end)}`;
@@ -2397,7 +2575,7 @@ function renderInterviewCalendar() {
         })
         .join("")}
     </div>
-    <div class="calendar-time-grid">
+    <div class="calendar-time-grid" style="--grid-height:${calendarGridHeight}px;--timeline-height:${timelineHeight}px">
       <div class="calendar-time-axis">
         ${timeMarkers
           .map((hour, index) => {
@@ -2413,8 +2591,9 @@ function renderInterviewCalendar() {
           const dateKey = toLocalDateValue(date);
           const dayEvents = eventsByDate.get(dateKey) || [];
           return `
-            <div class="calendar-time-day ${dateKey === today() ? "is-today" : ""}">
+            <div class="calendar-time-day ${dateKey === today() ? "is-today" : ""} ${dateKey === calendarSelectedDate ? "is-selected" : ""}">
               ${dayEvents.map(renderCalendarEvent).join("")}
+              ${dayEvents.length ? "" : '<span class="calendar-day-empty">当天暂无安排</span>'}
             </div>
           `;
         })
@@ -2637,7 +2816,7 @@ function renderDashboard() {
       note: "测评与面试提醒",
       color: "#FF6A2A",
       icon: "calendar-days",
-      filter: "",
+      filter: "schedule",
     },
     {
       label: "待复盘",
@@ -2645,7 +2824,7 @@ function renderDashboard() {
       note: "面试评价未记录",
       color: "#F2A900",
       icon: "clock-3",
-      filter: "",
+      filter: "pending",
     },
   ];
 
@@ -2661,15 +2840,21 @@ function renderDashboard() {
     )
     .join("");
 
+  document.querySelectorAll("[data-reminder-filter]").forEach((button) => {
+    const active = button.dataset.reminderFilter === reminderFilter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
   const sort = document.getElementById("reminderSort").value;
   const visibleReminders = reminders
-    .filter((item) => item.type === reminderFilter)
+    .filter((item) => reminderFilter === "all" || item.type === reminderFilter ||
+      (reminderFilter === "schedule" && item.type !== "review"))
     .sort((a, b) =>
       sort === "due-asc"
         ? String(a.dueAt).localeCompare(String(b.dueAt))
         : String(b.createdAt).localeCompare(String(a.createdAt)),
     );
-  document.getElementById("actionReminderCount").textContent = `${reminders.length} 项提醒`;
+  document.getElementById("actionReminderCount").textContent = `${visibleReminders.length} 项提醒`;
   document.getElementById("actionReminderList").innerHTML = visibleReminders.length
     ? visibleReminders
         .map((item) => {
@@ -2738,7 +2923,118 @@ function renderIndustryDistribution() {
     : '<div class="empty-inline">新增投递后显示行业分布</div>';
 }
 
+// Count each job once. Only the cumulative bars infer skipped stages.
+function getFunnelRecords(applications) {
+  return applications.map((application) => {
+    const stages = getProgress(application).map((item) => item.stage)
+      .filter((stage) => FUNNEL_STAGES.includes(stage));
+    return {
+      application,
+      highest: Math.max(-1, ...stages.map((stage) => FUNNEL_STAGES.indexOf(stage))),
+      lastStage: stages.at(-1),
+      interviewed: stages.some((stage) => INTERVIEW_STAGES.has(stage)),
+      offered: stages.includes("offer"),
+    };
+  }).filter((record) => record.highest >= 0);
+}
+
+function getFunnelInsights(records) {
+  if (!records.length) return [];
+  const insights = [];
+  const add = (key, label, title, advice, jobs, rates = null) => {
+    insights.push({
+      key: `insight-${key}`, label, title, advice, rates,
+      applications: new Set(jobs.map((job) => job.application)),
+    });
+  };
+  const channels = new Map();
+  for (const record of records) {
+    const channel = record.application.channel || "其他";
+    if (!channels.has(channel)) channels.set(channel, []);
+    channels.get(channel).push(record);
+  }
+  const groups = [...channels].map(([name, jobs]) => {
+    const count = jobs.filter((job) => job.interviewed).length;
+    const rate = Math.round(count / jobs.length * 100);
+    return { name, rate, count, total: jobs.length };
+  }).sort((a, b) => b.total - a.total);
+  const minSample = 5;
+  const comparable = groups.filter((group) => group.total >= minSample)
+    .sort((a, b) => b.rate - a.rate);
+  const [first, second] = comparable;
+  const small = groups.find((group) => group.total < minSample);
+  let advice = small
+    ? `${small.name}只有 ${small.total} 份投递，样本较少。建议每个渠道积累 ${minSample} 份同类投递后再比较。`
+    : "目前只有一个渠道。下一批可再选一个渠道投递相似岗位，跟踪面试邀请。";
+  if (second) {
+    advice = first.rate === second.rate
+      ? `${first.name}和${second.name}的面试率接近，下一批可按岗位匹配度选择渠道。`
+      : `在至少 ${minSample} 份投递的渠道中，${first.name}面试率较高。可用同类岗位再验证一次。`;
+  }
+  add("channel", "渠道面试率", `${groups.length} 个渠道的有效投递`, advice, records, groups);
+
+  const ended = records.filter((job) => job.application.status === "rejected" && !job.offered);
+  if (ended.length) {
+    const stages = FUNNEL_STAGES.map((stage) => ({
+      stage, jobs: ended.filter((job) => job.lastStage === stage),
+    })).sort((a, b) => b.jobs.length - a.jobs.length);
+    const { stage, jobs } = stages[0];
+    const suggestion = stage === "applied"
+      ? "对照岗位要求，检查简历首段是否写清匹配经验和成果。"
+      : stage === "assessment"
+        ? "整理测评题型和耗时，下次优先练习用时最长的题型。"
+        : "对照这轮的面试问题，补齐回答中的具体行动和结果。";
+    const stageName = stage === "applied" ? "投递" : getStatus(stage).label;
+    const title = jobs.length === ended.length
+      ? `${jobs.length} 个岗位止于${stageName}阶段`
+      : `${ended.length} 个未获 Offer 的已结束岗位中，${jobs.length} 个止于${stageName}阶段`;
+    add("ended", "结束阶段", title, suggestion, jobs);
+  } else {
+    add("ended", "结束阶段", "暂无未获 Offer 的已结束岗位",
+      "收到结果后记录进展，仍在等待回复的岗位不计入结束统计。", []);
+  }
+
+  const offers = records.filter((job) => job.offered);
+  const focus = offers.length ? offers : records.filter((job) => job.interviewed);
+  if (focus.length) {
+    const roles = [...new Set(focus.map((job) => job.application.role).filter(Boolean))];
+    const examples = roles.slice(0, 2).join("、") + (roles.length > 2 ? "等" : "");
+    add("focus", "投递方向", `${focus.length} 个岗位${offers.length ? "收到 Offer" : "有面试记录"}`,
+      `提取${examples || "这些岗位"}的核心要求，优先投递经验匹配的同类岗位。`, focus);
+  } else {
+    add("focus", "投递方向", "还没有面试或 Offer 记录",
+      "选一组要求相近的岗位，针对同一类能力修改简历，跟踪后续邀约。", records);
+  }
+  return insights;
+}
+
+function renderFunnelInsights(records) {
+  const insights = getFunnelInsights(records);
+  const renderRates = (rates) => `
+    <ul class="channel-rates" aria-label="有面试记录的岗位数与有效投递数">
+      ${rates.map(({ name, rate, count, total }) => `
+        <li>
+          <span>${escapeHtml(name)}</span>
+          <strong>${rate}%</strong>
+          <small>${count}/${total}</small>
+        </li>
+      `).join("")}
+    </ul>
+  `;
+  document.getElementById("funnelInsights").innerHTML = insights.length ? insights.map((item) => `
+    <div class="funnel-insight">
+      <div>
+        <span>${item.label}</span>
+        ${item.applications.size ? `<button type="button" data-funnel-filter="${item.key}" aria-label="查看${item.label}相关的 ${item.applications.size} 个岗位">查看 ${item.applications.size} 个岗位 <i data-lucide="arrow-up-right"></i></button>` : ""}
+      </div>
+      ${item.rates ? renderRates(item.rates) : `<strong>${escapeHtml(item.title)}</strong>`}
+      <p>${escapeHtml(item.advice)}</p>
+    </div>
+  `).join("") : '<p class="empty-inline">记录第一份投递后，这里会按渠道、结束阶段和岗位方向给出建议。</p>';
+}
+
 function renderFunnel() {
+  const records = getFunnelRecords(state.applications);
   const currentCounts = Object.fromEntries(
     FUNNEL_STAGES.map((stage) => [
       stage,
@@ -2748,13 +3044,7 @@ function renderFunnel() {
   const reachedCounts = Object.fromEntries(
     FUNNEL_STAGES.map((stage, stageIndex) => [
       stage,
-      state.applications.filter((item) => {
-        const highestReached = Math.max(
-          -1,
-          ...getProgress(item).map((progress) => FUNNEL_STAGES.indexOf(progress.stage)),
-        );
-        return highestReached >= stageIndex;
-      }).length,
+      records.filter((record) => record.highest >= stageIndex).length,
     ]),
   );
   const maxReached = Math.max(1, ...Object.values(reachedCounts));
@@ -2779,7 +3069,7 @@ function renderFunnel() {
       const previous = index > 0 ? reachedCounts[FUNNEL_STAGES[index - 1]] : 0;
       const conversion =
         index === 0 ? "—" : previous ? `${Math.round((reached / previous) * 100)}%` : "—";
-      const width = Math.max(2, Math.round((reached / maxReached) * 100));
+      const width = reached ? Math.max(2, Math.round((reached / maxReached) * 100)) : 0;
       return `
         <button
           class="pipeline-funnel-row"
@@ -2796,6 +3086,7 @@ function renderFunnel() {
       `;
     },
   ).join("");
+  renderFunnelInsights(records);
   renderIndustryDistribution();
   refreshIcons();
 }
@@ -2877,9 +3168,13 @@ function renderApplications() {
   const status = document.getElementById("statusFilter").value;
   const industry = document.getElementById("industryFilter").value;
   const overdueIds = new Set(getOverdueApplications().map((item) => item.id));
+  const insight = specialFilter.startsWith("insight-")
+    ? getFunnelInsights(getFunnelRecords(state.applications)).find((item) => item.key === specialFilter)
+    : null;
 
   const rows = [...state.applications]
     .filter((item) => {
+      if (insight && !insight.applications.has(item)) return false;
       if (specialFilter === "overdue" && !overdueIds.has(item.id)) return false;
       if (specialFilter === "interview" && !["first", "second", "final"].includes(item.status)) {
         return false;
@@ -2897,6 +3192,7 @@ function renderApplications() {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const filterNotes = [];
+  if (insight) filterNotes.push(`${insight.label} · ${insight.title}`);
   if (specialFilter === "overdue") filterNotes.push("仅显示待跟进记录");
   if (specialFilter === "interview") filterNotes.push("仅显示面试中的岗位");
   if (status) {
@@ -3131,7 +3427,8 @@ function renderInterviewReviewEditor() {
   if (!interviewReviewDraft) return;
   const questions = interviewReviewDraft.questions || [];
   const resultSection = document.getElementById("reviewResultSection");
-  resultSection.hidden = questions.length === 0;
+  resultSection.hidden = !questions.length &&
+    (!interviewReviewDraft.summary || !document.getElementById("reviewExampleIntro").hidden);
   document.getElementById("reviewQuestionSummary").textContent =
     `${questions.length} 个问题`;
 
@@ -3164,6 +3461,12 @@ function renderInterviewReviewEditor() {
           ${categoryQuestions
             .map((item) => {
               const index = questions.findIndex((question) => question.id === item.id);
+                if (!document.getElementById("reviewExampleIntro").hidden) {
+                  return `<details class="example-question">
+                    <summary>${escapeHtml(item.question)}</summary>
+                    <p>原始提问 · ${escapeHtml(item.originalText)}</p>
+                  </details>`;
+                }
               const expanded = expandedReviewQuestionIds.has(item.id);
               const safeId = escapeHtml(item.id);
               return `
@@ -3236,7 +3539,7 @@ function renderInterviewReviewEditor() {
   refreshIcons();
 }
 
-function openInterviewReviewDialog(applicationId, progressId) {
+function openInterviewReviewDialog(applicationId, progressId, editExample = false) {
   const application = state.applications.find((item) => item.id === applicationId);
   const progress = application?.progress.find((item) => item.id === progressId);
   if (!application || !progress || !INTERVIEW_STAGES.has(progress.stage)) {
@@ -3246,6 +3549,17 @@ function openInterviewReviewDialog(applicationId, progressId) {
   selectedInterviewMedia = null;
   expandedReviewQuestionIds.clear();
   const existing = normalizeInterviewReview(progress.interviewReview);
+  const featured = isGuest && existing?.analysisSource === "ai";
+  const isExample = !editExample && isGuest && (featured || Boolean(progress.review));
+  document.getElementById("interviewReviewDialog").classList.toggle("is-example", isExample);
+  document.getElementById("editExampleButton").hidden = !isExample;
+  document.querySelector('#interviewReviewDialog .modal-footer [data-close-dialog]').textContent =
+    isExample ? "关闭" : "取消";
+  document.getElementById("reviewExampleIntro").hidden = !isExample;
+  document.getElementById("reviewExampleSource").open = false;
+  document.getElementById("reviewExampleSource").hidden = !featured;
+  document.getElementById("reviewExampleSummary").textContent = isExample ? progress.review : "";
+  document.getElementById("reviewExampleTranscript").textContent = featured ? existing.transcript : "";
   interviewReviewDraft = existing || {
     status: "reviewing",
     transcript: "",
@@ -3261,7 +3575,8 @@ function openInterviewReviewDialog(applicationId, progressId) {
   document.getElementById("reviewApplicationId").value = application.id;
   document.getElementById("reviewProgressId").value = progress.id;
   document.getElementById("interviewReviewDialogTitle").textContent =
-    existing ? "查看与编辑复盘" : "整理面试问题";
+    isExample ? (featured ? "AI 复盘案例 · 32 分钟" : "手动复盘示例") :
+      existing || progress.review ? "查看与编辑复盘" : "整理面试问题";
   document.getElementById("reviewContext").innerHTML = `
     <span class="review-context-icon"><i data-lucide="${getStatus(progress.stage).icon}"></i></span>
     <span>
@@ -3286,12 +3601,14 @@ function openInterviewReviewDialog(applicationId, progressId) {
   setInterviewTranscriptionBusy(false);
   document.getElementById("reviewAnalysisBadge").textContent =
     interviewReviewDraft.analysisSource === "ai"
-      ? "AI 已整理"
+      ? isGuest ? "模拟整理结果" : "AI 已整理"
       : cloudUser && cloudSyncReady
         ? "AI 可用"
         : "本地整理";
   renderInterviewReviewEditor();
   openDialog("interviewReviewDialog");
+  const body = document.querySelector("#interviewReviewDialog .modal-body");
+  if (body) body.scrollTop = 0;
 }
 
 function selectInterviewMedia(file) {
@@ -4456,6 +4773,52 @@ async function parseQuickCaptureWithAi(text, options = {}) {
   }
 }
 
+function openGuestNotice(kind) {
+  if (!isGuest || !Object.hasOwn(GUEST_NOTICES, kind)) return;
+  const draft = parseQuickCapture(GUEST_NOTICES[kind]);
+  const application = draft.matches[0]?.application;
+  if (!application) return;
+  const stage = getStatus(draft.stage);
+  const start = new Date(draft.scheduledAt);
+  const end = draft.endedAt ? new Date(draft.endedAt) : start;
+  const rows = [
+    ["briefcase-business", "匹配已有岗位", `${application.company} · ${application.department} · ${application.role}`],
+    ["git-branch", "进展预览", `${getStatus(application.status).label} → ${stage.label}`],
+  ];
+  if (draft.scheduledAt) {
+    const time = formatReminderDate(draft.scheduledAt);
+    rows.push(["calendar-days", "日历预览", draft.endedAt ? `${time}–${formatClock(end)}` : `${time} 截止`]);
+    const nearby = getCalendarScheduleEvents().find((event) => {
+      const preview = { start, end };
+      markCalendarAttention([preview, { ...event }]);
+      return preview.conflict;
+    });
+    if (nearby) {
+      const name = nearby.application?.company || nearby.fair?.title;
+      rows.push(["triangle-alert", "时间冲突", `${name} ${formatCalendarEventTime(nearby)}，两场间隔不足 30 分钟，建议改期。`]);
+    }
+    rows.push(["bell", "行动提醒", draft.endedAt ? "面试前持续提醒，结束后生成复盘待办" : "测评截止前持续提醒"]);
+  } else {
+    rows.push(["circle-check", "流程完成", "保留历次面试记录，计入 Offer 统计"]);
+  }
+  document.getElementById("exampleTitle").textContent = `${application.company} · ${stage.label}`;
+  document.getElementById("exampleSource").textContent = draft.raw;
+  document.getElementById("exampleResult").innerHTML = rows.map(([icon, label, value]) => `
+    <div class="example-row ${icon === "triangle-alert" ? "is-warning" : ""}">
+      <i data-lucide="${icon}"></i><span>${label}</span><strong>${escapeHtml(value)}</strong>
+    </div>`).join("");
+  openDialog("exampleDialog");
+  refreshIcons();
+}
+
+function openGuestReview() {
+  if (!isGuest) return;
+  const item = getInterviewReviewItems().find(({ progress }) => progress.interviewReview?.analysisSource === "ai");
+  if (!item) return;
+  closeDialog("exampleDialog");
+  openInterviewReviewDialog(item.application.id, item.progress.id);
+}
+
 async function openCapturePreview(text, options = {}) {
   const sessionVersion = cloudSessionVersion;
   const localDraft = parseQuickCapture(text);
@@ -4492,7 +4855,7 @@ async function openCapturePreview(text, options = {}) {
   capturePendingJdImages = [];
   const draft = captureDraft;
   const confidence = [draft.company, draft.role, draft.stage !== "other"].filter(Boolean).length;
-  const confidenceText = draft.aiEnhanced
+  const confidenceText = isGuest ? "本地识别" : draft.aiEnhanced
     ? draft.aiWarnings.length
       ? "AI 建议确认"
       : confidence === 3
@@ -4683,6 +5046,23 @@ async function saveCapture() {
   );
 }
 
+function guestJobImages(item) {
+  if (!item?.jdCount) return [];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="510" viewBox="0 0 800 510">
+    <rect width="800" height="510" fill="#fafaff"/>
+    <rect width="800" height="9" fill="#6c4cf6"/>
+    <g font-family="Microsoft YaHei, sans-serif" fill="#22243a" font-size="24">
+      <text x="50" y="74" font-size="20" fill="#6c4cf6">校招岗位示例 · 深圳</text>
+      <text x="50" y="135" font-size="38" font-weight="bold">腾讯 · PCG · 产品运营</text>
+      <text x="50" y="215" font-weight="bold">岗位职责</text>
+      <text x="50" y="264">跟踪内容社区的新用户激活和留存，分析各环节流失。</text>
+      <text x="50" y="308">通过用户访谈和分组实验，优化首次互动体验。</text>
+      <text x="50" y="390" font-weight="bold">任职要求</text>
+      <text x="50" y="439">熟悉社区产品，能用数据验证运营方案的效果。</text>
+    </g></svg>`;
+  return [{ id: "guest-jd", name: "产品运营 · 示例 JD", dataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}` }];
+}
+
 async function openApplication(id = "") {
   const sessionVersion = cloudSessionVersion;
   const item = id ? state.applications.find((application) => application.id === id) : null;
@@ -4708,7 +5088,7 @@ async function openApplication(id = "") {
   document.getElementById("linkInput").value = item ? item.link : "";
   document.getElementById("notesInput").value = item ? item.notes : "";
 
-  const images = !isGuest && item ? await getJdImages(item.id).catch(() => []) : [];
+  const images = isGuest ? guestJobImages(item) : item ? await getJdImages(item.id).catch(() => []) : [];
   if (sessionVersion !== cloudSessionVersion) return;
   pendingJdImages = images;
   renderJdGallery();
@@ -5247,6 +5627,13 @@ function mergeImportedState(imported) {
 }
 
 function bindEvents() {
+  document.getElementById("editExampleButton").addEventListener("click", () => {
+    if (isGuest) openInterviewReviewDialog(
+      document.getElementById("reviewApplicationId").value,
+      document.getElementById("reviewProgressId").value,
+      true,
+    );
+  });
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-guest-login]")) {
       cloudReturnRoute = currentView;
@@ -5266,9 +5653,6 @@ function bindEvents() {
     const reminderFilterButton = event.target.closest("[data-reminder-filter]");
     if (reminderFilterButton) {
       reminderFilter = reminderFilterButton.dataset.reminderFilter;
-      document.querySelectorAll("[data-reminder-filter]").forEach((button) => {
-        button.classList.toggle("is-active", button === reminderFilterButton);
-      });
       renderDashboard();
       return;
     }
@@ -5288,9 +5672,6 @@ function bindEvents() {
     const reviewFilterButton = event.target.closest("[data-review-filter]");
     if (reviewFilterButton) {
       interviewReviewFilter = reviewFilterButton.dataset.reviewFilter;
-      document.querySelectorAll("[data-review-filter]").forEach((button) => {
-        button.classList.toggle("is-active", button === reviewFilterButton);
-      });
       renderInterviewReviews();
       return;
     }
@@ -5325,10 +5706,18 @@ function bindEvents() {
     }
     const stat = event.target.closest("[data-stat-filter]");
     if (stat) {
-      specialFilter = ["overdue", "interview"].includes(stat.dataset.statFilter)
-        ? stat.dataset.statFilter
-        : "";
-      switchView("applications", { filter: stat.dataset.statFilter });
+      const filter = stat.dataset.statFilter;
+      if (filter === "pending") {
+        switchView("reviews", { filter });
+      } else if (filter === "schedule") {
+        reminderFilter = filter;
+        renderDashboard();
+        const panel = document.getElementById("actionPanel");
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "start" });
+      } else {
+        switchView("applications", { filter });
+      }
       return;
     }
     const edit = event.target.closest("[data-edit-id]");
@@ -5366,8 +5755,11 @@ function bindEvents() {
     }
     const example = event.target.closest("[data-quick-example]");
     if (example) {
-      document.getElementById("quickCaptureInput").value = example.dataset.quickExample;
-      document.getElementById("quickCaptureInput").focus();
+      openGuestNotice(example.dataset.quickExample);
+      return;
+    }
+    if (event.target.closest("[data-review-example]")) {
+      openGuestReview();
       return;
     }
     const progressButton = event.target.closest("[data-progress-id]");
@@ -5391,7 +5783,7 @@ function bindEvents() {
       );
       if (image) {
         document.getElementById("lightboxImage").src = image.dataUrl;
-        document.getElementById("imageLightbox").hidden = false;
+        openDialog("imageLightbox");
       }
       return;
     }
@@ -5408,7 +5800,7 @@ function bindEvents() {
       const image = pendingJdImages.find((item) => item.id === viewJd.dataset.viewJd);
       if (image) {
         document.getElementById("lightboxImage").src = image.dataUrl;
-        document.getElementById("imageLightbox").hidden = false;
+        openDialog("imageLightbox");
       }
       return;
     }
@@ -5581,11 +5973,11 @@ function bindEvents() {
     }
   });
   document.getElementById("closeLightboxButton").addEventListener("click", () => {
-    document.getElementById("imageLightbox").hidden = true;
+    closeDialog("imageLightbox");
   });
   document.getElementById("imageLightbox").addEventListener("click", (event) => {
     if (event.target.id === "imageLightbox") {
-      document.getElementById("imageLightbox").hidden = true;
+      closeDialog("imageLightbox");
     }
   });
 
@@ -5603,12 +5995,27 @@ function bindEvents() {
   document
     .getElementById("notificationToggle")
     .addEventListener("click", toggleInterviewNotifications);
+  document.getElementById("calendarDayPicker").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-calendar-day]");
+    if (!button) return;
+    calendarSelectedDate = button.dataset.calendarDay;
+    renderInterviewCalendar();
+    document.querySelector('#calendarDayPicker [aria-pressed="true"]').focus({ preventScroll: true });
+    document.querySelector(".calendar-scroll").scrollIntoView({ block: "nearest" });
+  });
+  document.getElementById("calendarTimelineButton").addEventListener("click", (event) => {
+    const timeline = document.getElementById("interviewCalendar").classList.toggle("is-timeline");
+    event.currentTarget.setAttribute("aria-pressed", String(timeline));
+    event.currentTarget.textContent = timeline ? "日程列表" : "时间轴";
+    document.querySelector(".calendar-scroll").scrollIntoView({ block: "nearest" });
+  });
   document.getElementById("calendarPreviousButton").addEventListener("click", () => {
     calendarWeekOffset -= 1;
     renderInterviewCalendar();
   });
   document.getElementById("calendarTodayButton").addEventListener("click", () => {
     calendarWeekOffset = 0;
+    calendarSelectedDate = today();
     renderInterviewCalendar();
   });
   document.getElementById("calendarNextButton").addEventListener("click", () => {
@@ -5763,9 +6170,6 @@ function bindEvents() {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       document.getElementById("quickCaptureInput").focus();
-    }
-    if (event.key === "Escape" && !document.getElementById("imageLightbox").hidden) {
-      document.getElementById("imageLightbox").hidden = true;
     }
   });
 }

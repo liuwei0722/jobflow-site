@@ -1266,10 +1266,15 @@
 
   function initFairs() {
     bindFairEvents();
-    loadFairs();
-    window.setInterval(() => loadFairs(true), 5 * 60 * 1000);
+    // Visitors have no personal fair plans. Opening the fairs view triggers its first load.
+    function refreshVisibleFairs() {
+      if (document.hidden || fairUi.loading || (isGuest && currentView !== "fairs")) return;
+      loadFairs(true);
+    }
+    if (!isGuest && !fairUi.loading) loadFairs();
+    window.setInterval(refreshVisibleFairs, 5 * 60 * 1000);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) loadFairs(true);
+      if (!document.hidden) refreshVisibleFairs();
     });
   }
 

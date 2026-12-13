@@ -7,7 +7,7 @@
     <title>OfferFlow · 秋招进度管理</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='16' fill='%236c4cf6'/%3E%3Cpath d='M39 20a16 16 0 1 0 0 24M40 32h14m-6-6 6 6-6 6' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://unpkg.com">
-    <link rel="stylesheet" href="./styles.css?v=27">
+    <link rel="stylesheet" href="./styles.css?v=28">
     <link rel="stylesheet" href="./fair.css?v=4">
   </head>
   <body>
@@ -113,7 +113,6 @@
           <section class="dashboard-prompt">
             <h1 id="dashboardPromptTitle">今天该推进哪些秋招事项？</h1>
             <span class="dashboard-cycle">2027 秋招周期</span>
-            <span id="todayLabel" hidden></span>
           </section>
 
           <section class="quick-capture" aria-label="记录投递进展">
@@ -121,7 +120,7 @@
               <i class="quick-capture-title-icon" data-lucide="sparkles"></i>
               <div>
                 <h2>AI 识别投递进展</h2>
-                <p>粘贴 JD、面试通知或上传邮件截图，自动提取关键信息。</p>
+                <p>粘贴通知或上传截图，提取岗位、阶段与时间。</p>
               </div>
             </div>
             <form class="quick-capture-form" id="quickCaptureForm">
@@ -147,7 +146,7 @@
               <button type="button" data-quick-example="interview">面试邀请</button>
               <button type="button" data-quick-example="assessment">测评通知</button>
               <button type="button" data-quick-example="offer">Offer 通知</button>
-              <button type="button" data-review-example>看复盘案例 <i data-lucide="arrow-up-right"></i></button>
+              <button type="button" id="startGuestCase"><i data-lucide="circle-play"></i>体验完整案例</button>
             </div>
             <div class="quick-image-preview" id="quickImagePreview" hidden>
               <img id="quickImageThumbnail" alt="待识别的面试邮件截图">
@@ -164,42 +163,55 @@
 
           <div class="stats-grid" id="statsGrid"></div>
 
-          <section class="panel interview-calendar-panel" aria-labelledby="interviewCalendarTitle">
-            <div class="panel-heading calendar-heading">
+          <div class="dashboard-workday">
+            <section class="panel today-panel" aria-labelledby="todayTitle">
               <div class="heading-line">
-                <h2 id="interviewCalendarTitle">面试日历</h2>
-                <span class="count-badge" id="calendarConflictCount">本周无冲突</span>
+                <h2 id="todayTitle">今日行动</h2>
+                <span id="todayLabel"></span>
               </div>
-            </div>
-            <div class="calendar-toolbar">
-              <p id="calendarWeekLabel"></p>
-              <div class="calendar-heading-actions">
-                <button class="notification-setting" type="button" id="notificationToggle" role="switch" aria-checked="false">
-                  <span>提前 1 小时提醒</span>
-                  <span class="toggle-track" aria-hidden="true"><span></span></span>
-                </button>
-                <button class="button ghost" type="button" id="calendarTodayButton">本周</button>
-              </div>
-            </div>
-            <div class="calendar-week-shell">
-              <button class="icon-button calendar-week-arrow" type="button" id="calendarPreviousButton" aria-label="上一周" title="上一周">
-                <i data-lucide="chevron-left"></i>
+              <div id="todayActions"></div>
+              <button type="button" class="text-button" id="showReminders" aria-controls="actionPanel" aria-expanded="false">
+                <span id="showRemindersLabel">查看全部提醒</span><i data-lucide="arrow-right"></i>
               </button>
-              <div class="calendar-day-picker" id="calendarDayPicker" role="group" aria-label="选择日期"></div>
-              <div class="calendar-scroll">
-                <div class="interview-calendar" id="interviewCalendar"></div>
-              </div>
-              <button class="icon-button calendar-week-arrow" type="button" id="calendarNextButton" aria-label="下一周" title="下一周">
-                <i data-lucide="chevron-right"></i>
-              </button>
-              <div class="calendar-day-toolbar">
-                <strong id="calendarDayLabel" aria-live="polite"></strong>
-                <button type="button" id="calendarTimelineButton" class="text-button" aria-controls="interviewCalendar" aria-pressed="false">时间轴</button>
-              </div>
-            </div>
-          </section>
+            </section>
 
-          <section class="panel action-panel" id="actionPanel" aria-labelledby="actionReminderTitle" tabindex="-1">
+            <section class="panel interview-calendar-panel" aria-labelledby="interviewCalendarTitle">
+              <div class="panel-heading calendar-heading">
+                <div class="heading-line">
+                  <h2 id="interviewCalendarTitle">面试日历</h2>
+                  <span class="count-badge" id="calendarConflictCount">本周无冲突</span>
+                </div>
+              </div>
+              <div class="calendar-toolbar">
+                <p id="calendarWeekLabel"></p>
+                <div class="calendar-heading-actions">
+                  <button class="notification-setting" type="button" id="notificationToggle" role="switch" aria-checked="false">
+                    <span>提前 1 小时提醒</span>
+                    <span class="toggle-track" aria-hidden="true"><span></span></span>
+                  </button>
+                  <button class="button ghost" type="button" id="calendarTodayButton">本周</button>
+                </div>
+              </div>
+              <div class="calendar-week-shell">
+                <button class="icon-button calendar-week-arrow" type="button" id="calendarPreviousButton" aria-label="上一周" title="上一周">
+                  <i data-lucide="chevron-left"></i>
+                </button>
+                <div class="calendar-day-picker" id="calendarDayPicker" role="group" aria-label="选择日期"></div>
+                <div class="calendar-scroll">
+                  <div class="interview-calendar" id="interviewCalendar"></div>
+                </div>
+                <button class="icon-button calendar-week-arrow" type="button" id="calendarNextButton" aria-label="下一周" title="下一周">
+                  <i data-lucide="chevron-right"></i>
+                </button>
+                <div class="calendar-day-toolbar">
+                  <strong id="calendarDayLabel" aria-live="polite"></strong>
+                  <button type="button" id="calendarTimelineButton" class="text-button" aria-controls="interviewCalendar" aria-pressed="false">时间轴</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel action-panel" id="actionPanel" aria-labelledby="actionReminderTitle" tabindex="-1" hidden>
             <div class="panel-heading">
               <div>
                 <div class="heading-line">
@@ -207,10 +219,13 @@
                   <span class="count-badge" id="actionReminderCount">0 项提醒</span>
                 </div>
               </div>
-              <select id="reminderSort" aria-label="提醒排序">
-                <option value="due-asc">截止时间升序</option>
-                <option value="created-desc">生成时间倒序</option>
-              </select>
+              <div class="reminder-tools">
+                <select id="reminderSort" aria-label="提醒排序">
+                  <option value="due-asc">截止时间升序</option>
+                  <option value="created-desc">生成时间倒序</option>
+                </select>
+                <button class="icon-button" type="button" id="hideReminders" aria-label="收起全部提醒"><i data-lucide="chevron-up"></i></button>
+              </div>
             </div>
             <div class="segmented-control" id="reminderFilters" aria-label="提醒类型">
               <button class="is-active" type="button" data-reminder-filter="all">全部</button>
@@ -680,7 +695,7 @@
     <dialog class="modal example-dialog" id="exampleDialog" aria-labelledby="exampleTitle">
       <div class="modal-header">
         <div>
-          <p class="eyebrow">示例通知 · 本地识别</p>
+          <p class="eyebrow" id="exampleContext">示例通知 · 本地识别</p>
           <h2 id="exampleTitle">识别结果</h2>
         </div>
         <button class="icon-button" type="button" data-close-dialog="exampleDialog" aria-label="关闭">
@@ -688,13 +703,16 @@
         </button>
       </div>
       <div class="modal-body">
+        <nav id="exampleSteps" aria-label="案例步骤"></nav>
         <blockquote id="exampleSource"></blockquote>
-        <div id="exampleResult"></div>
-        <p class="example-note">本次仅预览，未写入日历或发送通知。登录后可使用云端 AI 识别。</p>
+        <div id="exampleResult" aria-live="polite"></div>
+        <p class="example-note" id="exampleNote"></p>
       </div>
       <div class="modal-footer">
-        <button class="button ghost" type="button" data-close-dialog="exampleDialog">关闭</button>
-        <button class="button primary" type="button" data-review-example>查看复盘案例 <i data-lucide="arrow-right"></i></button>
+        <button class="button ghost" type="button" id="exampleBack">上一步</button>
+        <button class="button primary" type="button" id="exampleNext">
+          <span id="exampleNextLabel">下一步</span><i data-lucide="arrow-right"></i>
+        </button>
       </div>
     </dialog>
 
@@ -711,6 +729,7 @@
         </div>
         <div class="modal-body">
           <div class="parse-summary" id="parseSummary"></div>
+            <div id="captureInsights" aria-live="polite"></div>
           <div class="form-grid">
             <label class="form-span">
               <span>保存方式</span>
@@ -1072,7 +1091,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4/dist/tus.min.js"></script>
     <script src="./supabase-config.js"></script>
-    <script src="./app.js?v=34"></script>
-    <script src="./fair.js?v=8"></script>
+    <script src="./app.js?v=35"></script>
+    <script src="./fair.js?v=9"></script>
   </body>
 </html>

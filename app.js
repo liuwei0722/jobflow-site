@@ -288,6 +288,7 @@ const VIEW_META = {
 
 let currentView = "dashboard";
 let reminderFilter = "all";
+let guestWalkthrough = null;
 let interviewReviewFilter = "all";
 let companyCategory = "全部";
 let specialFilter = "";
@@ -1120,6 +1121,8 @@ async function handleCloudSession(session, eventName = "") {
 }
 
 function closeWorkspaceDialogs() {
+  guestWalkthrough = null;
+  document.getElementById("actionPanel").hidden = true;
   cleanupInterviewTranscription();
   document.querySelectorAll("dialog[open]").forEach((dialog) => {
     if (dialog.id !== "accountDialog") dialog.close();
@@ -1826,9 +1829,9 @@ function getActionReminders() {
 
 function reminderTheme(type) {
   return {
-    assessment: { label: "测评", icon: "file-check-2", color: "#7357F6", soft: "#F4F0FF" },
-    interview: { label: "面试", icon: "messages-square", color: "#F2A900", soft: "#FFF8E6" },
-    review: { label: "复盘待办", icon: "clipboard-pen-line", color: "#3478F6", soft: "#EEF5FF" },
+    assessment: { label: "测评", icon: "file-check-2", color: "var(--purple)", soft: "var(--purple-soft)" },
+    interview: { label: "面试", icon: "messages-square", color: "var(--amber)", soft: "var(--amber-soft)" },
+    review: { label: "复盘待办", icon: "clipboard-pen-line", color: "var(--blue)", soft: "var(--blue-soft)" },
   }[type];
 }
 
@@ -2146,7 +2149,7 @@ function switchView(view, options = {}) {
     if (Object.hasOwn(options, "filter")) {
       document.getElementById("applicationSearch").value = "";
       document.getElementById("industryFilter").value = "";
-      specialFilter = options.filter === "overdue" || options.filter?.startsWith("insight-")
+      specialFilter = ["overdue", "offered"].includes(options.filter) || options.filter?.startsWith("insight-")
         ? options.filter : "";
       document.getElementById("statusFilter").value =
         STATUS_MAP[options.filter] || options.filter === "interview" ? options.filter : "";
@@ -2163,6 +2166,7 @@ function switchView(view, options = {}) {
     window.renderFairs?.();
   } else {
     reminderFilter = "all";
+    document.getElementById("actionPanel").hidden = true;
     renderDashboard();
   }
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2501,11 +2505,12 @@ function renderInterviewCalendar() {
     eventsByDate.set(key, sorted);
   });
 
-  const conflictCount = events.filter((event) => event.conflict).length;
+  const conflicts = events.filter((event) => event.conflict);
+  const conflictCount = conflicts.filter((event) => event.end.getTime() > Date.now()).length;
   const conflictBadge = document.getElementById("calendarConflictCount");
   conflictBadge.textContent = conflictCount
     ? `${conflictCount} 个安排需留意`
-    : "本周无时间冲突";
+    : conflicts.length ? "冲突安排已结束" : "本周无时间冲突";
   conflictBadge.classList.toggle("has-conflict", conflictCount > 0);
   document.getElementById("calendarWeekLabel").textContent =
     `${formatDate(toLocalDateValue(weekStart), true)} - ${formatDate(toLocalDateValue(addCalendarDays(weekEnd, -1)), true)}`;
@@ -2778,14 +2783,66 @@ function bindNotificationWorkerMessages() {
   });
 }
 
+function getPriorityActions(reminders, limit = 4) {
+  const upcoming = reminders.filter((item) => item.type !== "review")
+    .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
+  const reviews = reminders.filter((item) => item.type === "review")
+    .sort((a, b) => new Date(b.dueAt) - new Date(a.dueAt));
+  const dueToday = upcoming.filter((item) => toLocalDateValue(new Date(item.dueAt)) === today());
+  const tomorrow = upcoming.filter((item) => toLocalDateValue(new Date(item.dueAt)) === dateOffset(1));
+  const priorities = [...dueToday, ...reviews.slice(0, 1), ...tomorrow, ...reviews.slice(1)];
+  return priorities.slice(0, limit);
+}
+
+function renderTodayActions(reminders) {
+  const items = getPriorityActions(reminders);
+  const expanded = !document.getElementById("actionPanel").hidden;
+  document.getElementById("showReminders").setAttribute("aria-expanded", String(expanded));
+  document.getElementById("showRemindersLabel").textContent =
+    expanded ? "收起提醒" : `查看全部提醒（${reminders.length}）`;
+  document.getElementById("todayActions").innerHTML = items.length ? items.map((item) => {
+    const date = new Date(item.dueAt);
+    const key = toLocalDateValue(date);
+    const review = item.type === "review";
+    const day = key === today() ? "今天" : key === dateOffset(1) ? "明天" : formatDate(key);
+    const theme = reminderTheme(item.type);
+    const label = review ? "待复盘" : item.type === "assessment" ? "测评截止" : "面试安排";
+    const action = review ? `${getStatus(item.progress.stage).label}复盘`
+      : item.type === "assessment" ? "测评" : getStatus(item.progress.stage).label;
+    return `
+      <button class="today-action is-${item.type}" type="button"
+        data-reminder-application="${escapeHtml(item.application.id)}"
+        data-reminder-progress="${escapeHtml(item.progress.id)}" data-reminder-type="${item.type}">
+        <i data-lucide="${theme.icon}"></i>
+        <span><strong>${escapeHtml(item.application.company)} · ${action}</strong>
+          <small>${escapeHtml(item.application.role)}</small></span>
+        <span><time>${review ? day : `${day} ${formatClock(date)}`}</time><small>${label}</small></span>
+      </button>`;
+  }).join("") : `<p class="empty-inline">${reminders.length ? "今天暂无待办，可查看后续安排。" : "暂无待办，收到新通知后可在上方录入。"}</p>`;
+}
+
+function toggleReminders(visible, filter = "all") {
+  const panel = document.getElementById("actionPanel");
+  panel.hidden = !visible;
+  reminderFilter = filter;
+  renderDashboard();
+  const target = visible ? panel : document.getElementById("showReminders");
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: visible ? "start" : "nearest" });
+}
+
 function renderDashboard() {
   const count = (stages) =>
     state.applications.filter((item) => stages.includes(item.status)).length;
   const reminders = getActionReminders();
-  const scheduleCount = reminders.filter((item) =>
-    ["assessment", "interview"].includes(item.type),
-  ).length;
-  const reviewCount = reminders.filter((item) => item.type === "review").length;
+  const assessments = reminders.filter((item) => item.type === "assessment");
+  const records = getFunnelRecords(state.applications);
+  const offers = records.filter((item) => item.offered).length;
+  const weekStart = toLocalDateValue(startOfCalendarWeek());
+  const weekly = state.applications.filter((item) =>
+    item.appliedDate >= weekStart && item.appliedDate <= today()).length;
+  const futureInterviews = reminders.filter((item) => item.type === "interview").length;
+  const dueToday = assessments.filter((item) => toLocalDateValue(new Date(item.dueAt)) === today()).length;
 
   document.getElementById("todayLabel").textContent = new Intl.DateTimeFormat("zh-CN", {
     month: "long",
@@ -2797,7 +2854,7 @@ function renderDashboard() {
     {
       label: "岗位总数",
       value: state.applications.length,
-      note: "全部求职岗位",
+      note: `本周投递 ${weekly}`,
       color: "#3478F6",
       icon: "briefcase-business",
       filter: "",
@@ -2805,26 +2862,26 @@ function renderDashboard() {
     {
       label: "面试中",
       value: count(["first", "second", "final"]),
-      note: "一面至终面",
+      note: `待面试 ${futureInterviews} 场`,
       color: "#7357F6",
       icon: "users",
       filter: "interview",
     },
     {
-      label: "未开始安排",
-      value: scheduleCount,
-      note: "测评与面试提醒",
+      label: "待完成测评",
+      value: assessments.length,
+      note: `今日截止 ${dueToday}`,
       color: "#FF6A2A",
       icon: "calendar-days",
-      filter: "schedule",
+      filter: "assessment",
     },
     {
-      label: "待复盘",
-      value: reviewCount,
-      note: "面试评价未记录",
-      color: "#F2A900",
-      icon: "clock-3",
-      filter: "pending",
+      label: "已获 Offer",
+      value: offers,
+      note: records.length ? `转化率 ${Math.round(offers / records.length * 100)}%` : "暂无投递",
+      color: "var(--success)",
+      icon: "badge-check",
+      filter: "offered",
     },
   ];
 
@@ -2840,6 +2897,7 @@ function renderDashboard() {
     )
     .join("");
 
+  renderTodayActions(reminders);
   document.querySelectorAll("[data-reminder-filter]").forEach((button) => {
     const active = button.dataset.reminderFilter === reminderFilter;
     button.classList.toggle("is-active", active);
@@ -3175,6 +3233,7 @@ function renderApplications() {
   const rows = [...state.applications]
     .filter((item) => {
       if (insight && !insight.applications.has(item)) return false;
+      if (specialFilter === "offered" && !getProgress(item).some((entry) => entry.stage === "offer")) return false;
       if (specialFilter === "overdue" && !overdueIds.has(item.id)) return false;
       if (specialFilter === "interview" && !["first", "second", "final"].includes(item.status)) {
         return false;
@@ -3193,6 +3252,7 @@ function renderApplications() {
 
   const filterNotes = [];
   if (insight) filterNotes.push(`${insight.label} · ${insight.title}`);
+  if (specialFilter === "offered") filterNotes.push("曾获得 Offer 的岗位");
   if (specialFilter === "overdue") filterNotes.push("仅显示待跟进记录");
   if (specialFilter === "interview") filterNotes.push("仅显示面试中的岗位");
   if (status) {
@@ -4564,6 +4624,9 @@ function findMatchingApplications(company, department, role) {
       const appCompany = normalizeText(application.company);
       const appDepartment = normalizeText(application.department);
       const appRole = normalizeText(application.role);
+      if (companyKey && appCompany && !appCompany.includes(companyKey) && !companyKey.includes(appCompany)) {
+        return { application, score: 0 };
+      }
       if (companyKey && appCompany === companyKey) score += 8;
       else if (companyKey && (appCompany.includes(companyKey) || companyKey.includes(appCompany))) {
         score += 5;
@@ -4773,50 +4836,320 @@ async function parseQuickCaptureWithAi(text, options = {}) {
   }
 }
 
-function openGuestNotice(kind) {
+// A walkthrough only holds a preview. It never appends progress or schedules reminders.
+const CASE_STEPS = {
+  job: "投递", assessment: "测评", review: "一面复盘",
+  interview: "二面邀约", calendar: "日历", offer: "Offer", outcome: "统计",
+};
+
+function openGuestNotice(kind, fromStart = false) {
   if (!isGuest || !Object.hasOwn(GUEST_NOTICES, kind)) return;
   const draft = parseQuickCapture(GUEST_NOTICES[kind]);
-  const application = draft.matches[0]?.application;
-  if (!application) return;
-  const stage = getStatus(draft.stage);
-  const start = new Date(draft.scheduledAt);
-  const end = draft.endedAt ? new Date(draft.endedAt) : start;
-  const rows = [
-    ["briefcase-business", "匹配已有岗位", `${application.company} · ${application.department} · ${application.role}`],
-    ["git-branch", "进展预览", `${getStatus(application.status).label} → ${stage.label}`],
-  ];
-  if (draft.scheduledAt) {
-    const time = formatReminderDate(draft.scheduledAt);
-    rows.push(["calendar-days", "日历预览", draft.endedAt ? `${time}–${formatClock(end)}` : `${time} 截止`]);
-    const nearby = getCalendarScheduleEvents().find((event) => {
-      const preview = { start, end };
-      markCalendarAttention([preview, { ...event }]);
-      return preview.conflict;
-    });
-    if (nearby) {
-      const name = nearby.application?.company || nearby.fair?.title;
-      rows.push(["triangle-alert", "时间冲突", `${name} ${formatCalendarEventTime(nearby)}，两场间隔不足 30 分钟，建议改期。`]);
-    }
-    rows.push(["bell", "行动提醒", draft.endedAt ? "面试前持续提醒，结束后生成复盘待办" : "测评截止前持续提醒"]);
-  } else {
-    rows.push(["circle-check", "流程完成", "保留历次面试记录，计入 Offer 统计"]);
-  }
-  document.getElementById("exampleTitle").textContent = `${application.company} · ${stage.label}`;
-  document.getElementById("exampleSource").textContent = draft.raw;
-  document.getElementById("exampleResult").innerHTML = rows.map(([icon, label, value]) => `
-    <div class="example-row ${icon === "triangle-alert" ? "is-warning" : ""}">
-      <i data-lucide="${icon}"></i><span>${label}</span><strong>${escapeHtml(value)}</strong>
-    </div>`).join("");
+  const job = draft.matches[0]?.application;
+  if (!job) return;
+  const steps = kind === "interview"
+    ? ["job", "assessment", "review", "interview", "calendar", "outcome"]
+    : kind === "assessment" ? ["assessment", "calendar"] : ["offer", "outcome"];
+  guestWalkthrough = { kind, steps, draft, job, start: draft.scheduledAt };
+  renderGuestStep(fromStart ? steps[0] : kind);
   openDialog("exampleDialog");
+}
+
+function exampleRow(icon, label, value, warning = false) {
+  return `<div class="example-row ${warning ? "is-warning" : ""}">
+    <i data-lucide="${icon}"></i><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>
+  </div>`;
+}
+
+function exampleButton(action, label) {
+  return `<button type="button" class="case-link" data-case-action="${action}">${escapeHtml(label)} <i data-lucide="arrow-up-right"></i></button>`;
+}
+
+function exampleSlot(start, draft) {
+  const date = new Date(start);
+  const duration = draft.endedAt ? new Date(draft.endedAt) - new Date(draft.scheduledAt) : 0;
+  const end = new Date(date.getTime() + duration);
+  const label = formatReminderDate(date) + (duration ? `–${formatClock(end)}` : " 截止");
+  return { date, end, label, clashes: captureConflicts(date, end) };
+}
+
+function renderNoticeResult({ draft, job }) {
+  const stage = getStatus(draft.stage);
+  const name = [job.company, job.department, job.role].filter(Boolean).join(" · ");
+  let result = exampleRow("briefcase-business", "匹配已有岗位", name) +
+    exampleRow("git-branch", "进展预览", `${getStatus(job.status).label} → ${stage.label} · 保留原有记录`);
+  if (draft.scheduledAt) {
+    const slot = exampleSlot(draft.scheduledAt, draft);
+    result += exampleRow("calendar-days", "日历预览", slot.label);
+    if (slot.clashes.length) {
+      result += exampleRow("triangle-alert", "时间冲突", `${conflictText(slot.clashes)}，建议错开安排。`, true);
+    }
+    result += exampleRow("bell", "行动提醒", draft.endedAt ? "面试前提醒，结束后生成复盘待办" : "测评截止前提醒");
+  } else {
+    result += exampleRow("circle-check", "录用统计", "同一岗位只计一次，保留历轮面试进展");
+  }
+  return result + exampleButton("edit", "核对并修改识别结果");
+}
+
+function renderCaseAgenda(walk) {
+  const { draft, job, start } = walk;
+  const slot = exampleSlot(start, draft);
+  const assessment = draft.stage === "assessment";
+  const nearby = getCalendarScheduleEvents()
+    .filter((event) => toLocalDateValue(event.start) === toLocalDateValue(slot.date))
+    .map((event) => ({
+      time: event.start, label: formatCalendarEventTime(event),
+      name: event.application?.company || event.fair?.title,
+      stage: event.progress ? getStatus(event.progress.stage).label : "双选会",
+    }));
+  nearby.push({
+    time: slot.date, label: assessment ? `截止 ${formatClock(slot.date)}` : `${formatClock(slot.date)}–${formatClock(slot.end)}`,
+    name: job.company, stage: getStatus(draft.stage).label, preview: true,
+  });
+  const agenda = nearby.sort((a, b) => a.time - b.time).map((event) => `
+    <div class="case-event ${event.preview ? "is-preview" : ""}">
+      <time>${escapeHtml(event.label)}</time>
+      <strong>${escapeHtml(event.name)} · ${event.stage}</strong>
+      <small>${event.preview ? "预览" : "已有"}</small>
+    </div>`).join("");
+  let html = `<h3>${formatDate(toLocalDateValue(slot.date), true)} · 当日日程</h3>${agenda}`;
+  html += slot.clashes.length
+    ? exampleRow("triangle-alert", "时间冲突", `与${conflictText(slot.clashes)}的间隔不足，请预留更多时间。`, true)
+    : exampleRow("circle-check", "无时间冲突", assessment ? "请在截止前预留 45 分钟完成测评。" : "与已有安排的间隔超过 30 分钟。");
+  return html;
+}
+
+function renderCaseCalendar(walk) {
+  let html = `<div class="case-agenda">${renderCaseAgenda(walk)}</div>`;
+  if (walk.draft.stage !== "assessment") {
+    const suggestion = suggestedCaseStart(walk.draft);
+    html += `<div class="case-time">
+      <label>试调开始时间 <input type="time" class="case-time-input" value="${walk.start.slice(11, 16)}" min="09:00" max="17:00" required></label>
+      ${suggestion ? exampleButton("later", `试试 ${suggestion.slice(11, 16)}`) : ""}
+      ${exampleButton("reset", "恢复原时间")}
+    </div>`;
+  }
+  return html;
+}
+
+function suggestedCaseStart(draft) {
+  const start = new Date(draft.scheduledAt);
+  const end = new Date(draft.endedAt);
+  const events = getCalendarScheduleEvents();
+  const closing = new Date(start);
+  closing.setHours(18, 0, 0, 0);
+  // Offer the next free quarter hour within the displayed workday.
+  while (end < closing) {
+    start.setMinutes(start.getMinutes() + 15);
+    end.setMinutes(end.getMinutes() + 15);
+    if (end <= closing && !captureConflicts(start, end, events).length) return toDateTimeInput(start);
+  }
+  return "";
+}
+
+function renderOfferProjection(job) {
+  const records = getFunnelRecords(state.applications);
+  const count = records.filter((record) => record.offered).length;
+  const existing = records.find((record) => record.application === job);
+  const projected = count + (existing?.offered ? 0 : 1);
+  const rate = (value, total) => total ? Math.round(value / total * 100) + "%" : "—";
+  return exampleRow("briefcase-business", "录用岗位", `${job.company} · ${job.role}`) +
+    exampleRow("badge-check", "已获 Offer", `${count} → ${projected} 个岗位`) +
+    exampleRow("trending-up", "投递转化率", `${rate(count, records.length)} → ${rate(projected, records.length + (existing ? 0 : 1))}`) +
+    exampleRow("list-checks", "下一步", "核对岗位、工作地点、签约材料和回复期限");
+}
+
+function renderGuestStep(step) {
+  const walk = guestWalkthrough;
+  if (!isGuest || !walk || !walk.steps.includes(step)) return;
+  const { job, kind, steps, draft } = walk;
+  walk.step = step;
+  const index = steps.indexOf(step);
+  const full = kind === "interview";
+  const history = getProgress(job);
+  const first = history.find((entry) => entry.stage === "first");
+  const review = first?.interviewReview;
+  let source = "";
+  let result = "";
+  let context = "通知示例 · 本地识别";
+  let note = "仅预览，不会写入日历或发送通知。登录后可使用云端 AI 识别。";
+  const next = { assessment: "查看测评", review: "回顾一面", interview: "识别二面邀请",
+    calendar: "预览日程", outcome: full ? "模拟收到 Offer" : "预览录用统计" };
+  if (step === "job") {
+    context = "完整案例 · 岗位建档";
+    const posting = parseQuickCapture("腾讯 PCG 产品运营，深圳。负责社区新用户激活与留存，通过用户访谈和分组实验优化首次互动。");
+    source = highlightCapture(posting);
+    result = exampleRow("scan-text", "识别岗位", `${posting.company} · ${job.department} · ${posting.role}`) +
+      exampleRow("map-pin", "工作地点", job.city) +
+      exampleRow("send", "投递记录", `${formatDate(job.appliedDate, true)} · ${job.channel} · 已投递`) +
+      exampleRow("image", "岗位档案", `已收录 ${job.jdCount} 张 JD 截图`) +
+      exampleButton("jd", "查看这份 JD");
+    note = "跟随同一岗位，从投递走到录用。所有操作仅在本次预览中有效。";
+  } else if (full && step === "assessment") {
+    context = "完整案例 · 测评记录";
+    const entry = history.find((item) => item.stage === "assessment");
+    const test = parseQuickCapture(`腾讯产品运营在线测评，请在 ${entry.eventDate} 16:00 前完成。`);
+    source = highlightCapture(test);
+    result = exampleRow("briefcase-business", "匹配已有岗位", `${job.company} · ${job.role}`) +
+      exampleRow("git-branch", "历史进展", "已投递 → 测评") +
+      exampleRow("calendar-check", "测评截止", `${formatDate(entry.eventDate, true)} 16:00`) +
+      exampleRow("circle-check", "完成记录", entry.note);
+    note = "此处回顾示例岗位已完成的测评，后续的一面记录保留在同一档案中。";
+  } else if (step === "review") {
+    context = "完整案例 · 一面复盘";
+    result = exampleRow("mic", "模拟录音", `${formatDate(first.eventDate, true)} · 32 分钟`) +
+      exampleRow("list-checks", "转写与整理", `${review.questions.length} 个问题 · ${new Set(review.questions.map((q) => q.category)).size} 类`) +
+      `<h3>二面前要补充什么？</h3><p class="case-summary">${escapeHtml(review.summary)}</p>` +
+      exampleButton("review", "查看模拟转写与完整复盘");
+    note = "使用预置的模拟面试展示整理结果，不上传音频。";
+  } else if (step === "calendar") {
+    context = full ? "完整案例 · 二面日程" : "测评安排 · 日历预览";
+    result = renderCaseCalendar(walk);
+    note = full ? "试调仅用于比较空档。实际改期需先与招聘方确认。" : "仅预览，不写入日历或发送提醒。";
+  } else if (step === "outcome") {
+    context = "录用结果 · 模拟统计";
+    source = full ? highlightCapture(parseQuickCapture("腾讯产品运营录用通知，恭喜你通过二面并获得校招 Offer。")) : highlightCapture(draft);
+    result = renderOfferProjection(job);
+    note = "假设确认本次录用，展示统计变化。退出预览后，岗位与漏斗保持原样。";
+  } else {
+    source = highlightCapture(draft);
+    result = renderNoticeResult(walk);
+    if (full) result += exampleButton("review", "查看一面复盘");
+  }
+
+  document.getElementById("exampleContext").textContent = `${context} · ${index + 1}/${steps.length}`;
+  document.getElementById("exampleTitle").textContent = `${job.company} · ${job.role}`;
+  document.getElementById("exampleSteps").innerHTML = steps.map((key) => `
+    <button type="button" data-case-step="${key}" ${step === key ? 'aria-current="step"' : ""}>
+      ${key === "outcome" && full ? "Offer" : CASE_STEPS[key]}
+    </button>`).join("");
+  const quote = document.getElementById("exampleSource");
+  quote.hidden = !source;
+  quote.innerHTML = source;
+  document.getElementById("exampleResult").innerHTML = result;
+  document.getElementById("exampleNote").textContent = note;
+  document.getElementById("exampleBack").textContent = index ? "上一步" : "关闭";
+  document.getElementById("exampleNextLabel").textContent = next[steps[index + 1]] || "完成体验";
+  document.querySelector("#exampleDialog .modal-body").scrollTop = 0;
   refreshIcons();
+}
+
+function handleCaseAction(action) {
+  const walk = guestWalkthrough;
+  if (!isGuest || !walk) return;
+  if (action === "jd") {
+    document.getElementById("lightboxImage").src = guestJobImages(walk.job)[0].dataUrl;
+    openDialog("imageLightbox");
+  } else if (action === "review") {
+    const first = getProgress(walk.job).find((item) => item.stage === "first");
+    if (first) openInterviewReviewDialog(walk.job.id, first.id);
+  } else if (action === "edit") {
+    openCapturePreview(walk.draft.raw);
+  } else if (action === "reset" || action === "later") {
+    walk.start = action === "reset" ? walk.draft.scheduledAt : suggestedCaseStart(walk.draft) || walk.start;
+    renderGuestStep("calendar");
+  }
+}
+
+function advanceCase(direction) {
+  const walk = guestWalkthrough;
+  if (!isGuest || !walk) return;
+  const step = walk.steps[walk.steps.indexOf(walk.step) + direction];
+  if (step) renderGuestStep(step);
+  else closeDialog("exampleDialog");
 }
 
 function openGuestReview() {
   if (!isGuest) return;
   const item = getInterviewReviewItems().find(({ progress }) => progress.interviewReview?.analysisSource === "ai");
   if (!item) return;
-  closeDialog("exampleDialog");
   openInterviewReviewDialog(item.application.id, item.progress.id);
+}
+
+// Highlight only text from the source. Never insert notification HTML into the page.
+function highlightCapture(draft) {
+  const raw = draft.raw;
+  const tokens = [draft.company, draft.department, draft.role, getStatus(draft.stage).label];
+  if (draft.scheduledAt) {
+    tokens.push(parseScheduleDate(raw)?.token, ...parseClockExpressions(raw).slice(0, 2).map((clock) => clock.raw.trim()));
+  }
+  const ranges = tokens.filter(Boolean).map((token) => {
+    const start = raw.toLowerCase().indexOf(token.toLowerCase());
+    return { start, end: start + token.length };
+  }).filter(({ start }) => start >= 0).sort((a, b) => a.start - b.start || b.end - a.end);
+  let position = 0;
+  let html = "";
+  for (const { start, end } of ranges) {
+    if (start < position) continue;
+    html += escapeHtml(raw.slice(position, start)) + `<mark>${escapeHtml(raw.slice(start, end))}</mark>`;
+    position = end;
+  }
+  return html + escapeHtml(raw.slice(position));
+}
+
+function captureConflicts(start, end, events = getCalendarScheduleEvents()) {
+  return events.filter((event) => {
+    const preview = { start, end };
+    markCalendarAttention([preview, { ...event }]);
+    return preview.conflict;
+  });
+}
+
+function conflictText(events) {
+  return events.map((event) => {
+    const name = event.application?.company || event.fair?.school || event.fair?.title || "双选会";
+    return `${name} ${formatCalendarEventTime(event)}`;
+  }).join("、");
+}
+
+function renderCaptureInsights() {
+  if (!captureDraft) return;
+  const read = (field) => document.getElementById(`capture${field}Input`).value.trim();
+  const targetId = read("Target");
+  const target = state.applications.find((job) => job.id === targetId);
+  const company = read("Company");
+  const role = read("Role");
+  const stage = read("Stage");
+  const sameJob = (job) => normalizeText(job.company) === normalizeText(company) &&
+    normalizeText(job.role) === normalizeText(role);
+  const matches = company && role ? state.applications.filter(sameJob) : [];
+  const tips = [];
+  const add = (text, warning = false) => tips.push(
+    `<p class="${warning ? "is-warning" : ""}">${escapeHtml(text)}</p>`,
+  );
+  if (target) {
+    add(`更新 ${target.company} · ${target.role}　${getStatus(target.status).label} → ${getStatus(stage).label}`);
+    if (!sameJob(target)) add("公司或岗位与所选档案不同，请核对保存方式。", true);
+    if (stage === target.status && stage !== "other") {
+      add("当前已在此阶段，请确认是否需要再记一条进展。", true);
+    }
+  } else if (matches.length) {
+    const select = document.getElementById("captureTargetInput");
+    for (const job of matches) {
+      if (select.options && !Array.from(select.options).some((option) => option.value === job.id)) {
+        select.add(new Option(`更新：${[job.company, job.department, job.role].filter(Boolean).join(" · ")}`, job.id));
+      }
+    }
+    add(`已有 ${matches.length} 条同公司、同岗位记录，可在保存方式中选择更新，避免重复建档。`, true);
+  } else {
+    add("将新建岗位档案，确认前可修改下方信息。");
+  }
+  const endInput = document.getElementById("captureEndedAtInput");
+  endInput.setCustomValidity?.("");
+  if (read("ScheduledAt") && (stage === "assessment" || INTERVIEW_STAGES.has(stage))) {
+    const start = new Date(read("ScheduledAt"));
+    const end = read("EndedAt") ? new Date(read("EndedAt")) :
+      new Date(start.getTime() + (stage === "assessment" ? 0 : 3600000));
+    if (read("EndedAt") && end <= start) {
+      endInput.setCustomValidity?.("结束时间应晚于开始时间。");
+      add("结束时间应晚于开始时间。", true);
+    } else {
+      const clashes = captureConflicts(start, end);
+      if (clashes.length) add(`时间冲突 · ${conflictText(clashes)}，请检查安排间隔。`, true);
+      else add(`${formatReminderDate(start)}${stage === "assessment" ? " 截止" : " 开始"} · 当前无时间冲突`);
+    }
+  }
+  document.getElementById("captureInsights").innerHTML = tips.join("");
 }
 
 async function openCapturePreview(text, options = {}) {
@@ -4855,23 +5188,18 @@ async function openCapturePreview(text, options = {}) {
   capturePendingJdImages = [];
   const draft = captureDraft;
   const confidence = [draft.company, draft.role, draft.stage !== "other"].filter(Boolean).length;
-  const confidenceText = isGuest ? "本地识别" : draft.aiEnhanced
+  const confidenceText = draft.aiEnhanced
     ? draft.aiWarnings.length
       ? "AI 建议确认"
       : confidence === 3
         ? "AI 识别完整"
         : "AI 需要补充"
-    : confidence === 3
-      ? "识别完整"
-      : confidence === 2
-        ? "建议确认"
-        : "需要补充";
-  const sourceSummary =
-    draft.source === "image"
-      ? `邮件截图：${draft.sourceName} · 已提取 ${draft.raw.replace(/\s/g, "").length} 个字符`
-      : draft.raw;
+    : confidence === 3 ? "本地识别" : "本地识别 · 待确认";
+  const sourceSummary = draft.source === "image"
+    ? `<details><summary>邮件截图 · ${escapeHtml(draft.sourceName)} · 查看识别原文</summary>${highlightCapture(draft)}</details>`
+    : highlightCapture(draft);
   document.getElementById("parseSummary").innerHTML = `
-    <span class="parse-source"><i data-lucide="${draft.source === "image" ? "scan-text" : "quote"}"></i>${escapeHtml(sourceSummary)}</span>
+    <div class="parse-source"><i data-lucide="${draft.source === "image" ? "scan-text" : "quote"}"></i><div>${sourceSummary}</div></div>
     <span class="parse-confidence ${confidence === 3 && !draft.aiWarnings?.length ? "is-good" : ""}">${confidenceText}</span>
   `;
 
@@ -4881,7 +5209,7 @@ async function openCapturePreview(text, options = {}) {
     draft.matches
       .map(
         ({ application }, index) => `
-          <option value="${application.id}" ${index === 0 ? "selected" : ""}>
+          <option value="${escapeHtml(application.id)}" ${index === 0 ? "selected" : ""}>
             更新：${escapeHtml(application.company)}${application.department ? ` · ${escapeHtml(application.department)}` : ""} · ${escapeHtml(application.role)}
           </option>
         `,
@@ -4900,6 +5228,7 @@ async function openCapturePreview(text, options = {}) {
   document.getElementById("captureEndedAtInput").value = draft.endedAt;
   document.getElementById("captureNoteInput").value = draft.note;
   if (target.value !== "new") applyCaptureTarget();
+  renderCaptureInsights();
   renderCaptureJdGallery();
   openDialog("capturePreviewDialog");
   refreshIcons();
@@ -5707,14 +6036,8 @@ function bindEvents() {
     const stat = event.target.closest("[data-stat-filter]");
     if (stat) {
       const filter = stat.dataset.statFilter;
-      if (filter === "pending") {
-        switchView("reviews", { filter });
-      } else if (filter === "schedule") {
-        reminderFilter = filter;
-        renderDashboard();
-        const panel = document.getElementById("actionPanel");
-        panel.focus({ preventScroll: true });
-        panel.scrollIntoView({ block: "start" });
+      if (filter === "assessment") {
+        toggleReminders(true, filter);
       } else {
         switchView("applications", { filter });
       }
@@ -5751,6 +6074,17 @@ function bindEvents() {
     const addCompany = event.target.closest("[data-add-company]");
     if (addCompany) {
       addCompanyToApplications(addCompany.dataset.addCompany);
+      return;
+    }
+    const caseStep = event.target.closest("[data-case-step]");
+    if (caseStep) {
+      renderGuestStep(caseStep.dataset.caseStep);
+      document.querySelector('#exampleSteps [aria-current="step"]')?.focus({ preventScroll: true });
+      return;
+    }
+    const caseAction = event.target.closest("[data-case-action]");
+    if (caseAction) {
+      handleCaseAction(caseAction.dataset.caseAction);
       return;
     }
     const example = event.target.closest("[data-quick-example]");
@@ -5871,7 +6205,32 @@ function bindEvents() {
     );
     if (image) recognizeQuickCaptureImage(image);
   });
-  document.getElementById("captureTargetInput").addEventListener("change", applyCaptureTarget);
+  document.getElementById("startGuestCase").addEventListener("click", () => openGuestNotice("interview", true));
+  document.getElementById("exampleBack").addEventListener("click", () => advanceCase(-1));
+  document.getElementById("exampleNext").addEventListener("click", () => advanceCase(1));
+  document.getElementById("exampleDialog").addEventListener("input", (event) => {
+    const input = event.target;
+    const walk = guestWalkthrough;
+    if (!isGuest || !walk || !input.matches(".case-time-input")) return;
+    const agenda = document.querySelector("#exampleResult .case-agenda");
+    if (!input.validity.valid) {
+      agenda.textContent = "请在 09:00 至 17:00 之间选择一小时面试的开始时间。";
+      return;
+    }
+    walk.start = walk.draft.scheduledAt.slice(0, 11) + input.value;
+    agenda.innerHTML = renderCaseAgenda(walk);
+    refreshIcons();
+  });
+  document.getElementById("captureTargetInput").addEventListener("change", () => {
+    applyCaptureTarget();
+    renderCaptureInsights();
+  });
+  document.getElementById("capturePreviewForm").addEventListener("input", (event) => {
+    if (["captureCompanyInput", "captureRoleInput", "captureStageInput",
+      "captureScheduledAtInput", "captureEndedAtInput"].includes(event.target.id)) {
+      renderCaptureInsights();
+    }
+  });
   document.getElementById("capturePreviewForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!event.currentTarget.reportValidity()) return;
@@ -5995,6 +6354,10 @@ function bindEvents() {
   document
     .getElementById("notificationToggle")
     .addEventListener("click", toggleInterviewNotifications);
+  document.getElementById("showReminders").addEventListener("click", () => {
+    toggleReminders(document.getElementById("actionPanel").hidden);
+  });
+  document.getElementById("hideReminders").addEventListener("click", () => toggleReminders(false));
   document.getElementById("calendarDayPicker").addEventListener("click", (event) => {
     const button = event.target.closest("[data-calendar-day]");
     if (!button) return;
@@ -6141,6 +6504,7 @@ function bindEvents() {
           window.history.replaceState(null, "", `#${currentView}`);
         }
       }
+      if (dialog.id === "exampleDialog" && !dialog.open) guestWalkthrough = null;
       if (dialog.id === "capturePreviewDialog") {
         const sourceWasImage = captureDraft?.source === "image";
         capturePendingJdImages = [];
